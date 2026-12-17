@@ -14,6 +14,7 @@ import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
 import type { CapturedLocationResult } from '@/services/location/LocationService';
 import { photoEvidenceRepository } from '@/storage/LocalPhotoEvidenceRepository';
+import { enqueueAndFlushCapturedPhotoEvidence } from '@/lib/supabase';
 import type { PhotoCategoryId } from '@/types/premises';
 import { formatIstDateTime } from '@/utils/locationHelpers';
 
@@ -161,6 +162,11 @@ export default function PhotoPreviewScreen() {
         }),
         'photo-checklist'
       );
+
+      void enqueueAndFlushCapturedPhotoEvidence(savedPhoto, {
+        requirementStatus: reqStatus,
+        establishmentType: savedProfile?.business.establishmentType,
+      }).catch(() => {});
 
       router.replace('/(premises)/photo-checklist');
     } catch {

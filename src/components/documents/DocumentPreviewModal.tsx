@@ -1,10 +1,11 @@
 import { Image } from 'expo-image';
 import { X } from 'lucide-react-native';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors, DimensionsToken, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
+import { resolveDocumentPreviewUri } from '@/lib/supabase';
 import type { StoredDocumentMeta } from '@/types/registration';
 import { AppButton } from '../ui/AppButton';
 import { AppText } from '../ui/AppText';
@@ -25,8 +26,28 @@ export function DocumentPreviewModal({
   onRemove,
 }: DocumentPreviewModalProps) {
   const { t } = useFoodTrust();
+  const [resolved, setResolved] = useState<{ docId: string; uri: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!visible || !document) {
+      return;
+    }
+    const targetDocId = document.id;
+    void resolveDocumentPreviewUri(document)
+      .then((res) => {
+        if (active && res.uri) {
+          setResolved({ docId: targetDocId, uri: res.uri });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visible, document]);
 
   if (!document) return null;
+  const previewUri = resolved?.docId === document.id ? resolved.uri : document.fileUri;
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
@@ -54,7 +75,7 @@ export function DocumentPreviewModal({
           centerContent
         >
           <Image
-            source={{ uri: document.fileUri }}
+            source={{ uri: previewUri }}
             style={styles.fullImage}
             contentFit="contain"
           />

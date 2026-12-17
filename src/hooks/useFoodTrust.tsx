@@ -13,6 +13,7 @@ import { getApplicableQuestions } from '../features/assessment/engine/applicabil
 import {
   type AssessmentProgressSummary,
   computeAssessmentProgress,
+  isQuestionAnswered,
 } from '../features/assessment/services/assessmentProgressService';
 import {
   assessmentRepository,
@@ -33,6 +34,28 @@ import {
   type NextActionDecision,
   determineNextAction,
 } from '../features/dashboard/services/nextActionEngine';
+import {
+  cleanupDocumentSyncAppStateListener,
+  cleanupEvidenceSyncAppStateListener,
+  cleanupProfileSyncAppStateListener,
+  cleanupQuestionnaireSyncAppStateListener,
+  collectLinkedEvidenceIds,
+  enqueueAndFlushProfileSync,
+  enqueueAndFlushQuestionnaireSync,
+  enqueueAndFlushRegistrationSync,
+  enqueueNonCapturedRequirementEvidence,
+  ensureDevAnonSessionAfterDemoOtp,
+  getActiveSupabaseSessionUid,
+  processPendingDocumentSync,
+  processPendingEvidenceSync,
+  processPendingProfileSync,
+  processPendingQuestionnaireSync,
+  registerDocumentSyncAppStateListener,
+  registerEvidenceSyncAppStateListener,
+  registerProfileSyncAppStateListener,
+  registerQuestionnaireSyncAppStateListener,
+  signOutDevAnonSession,
+} from '../lib/supabase';
 import { demoAuthService } from '../services/auth/DemoAuthService';
 import { documentRepository } from '../storage/LocalDocumentRepository';
 import { profileRepository } from '../storage/LocalProfileRepository';
@@ -72,6 +95,7 @@ import {
   generatePhotographyRequirements,
   getChecklistProgress,
 } from '../utils/premisesChecklist';
+import { deepEqualIgnoringKeys } from '../utils/stateEquality';
 
 interface FoodTrustContextValue {
   isHydrated: boolean;
@@ -107,6 +131,7 @@ interface FoodTrustContextValue {
   ) => void;
   setDraftStep: (step: OnboardingStepKey) => void;
   setOwnerSubview: (subview: 'contact' | 'work') => void;
+  setBusinessSubview: (subview: 'details' | 'schedule') => void;
   setAccuracyConfirmed: (confirmed: boolean) => void;
   startEditingSavedProfile: (step?: OnboardingStepKey) => void;
   cancelEditing: () => void;
@@ -159,6 +184,31 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
   const [isEditMode, setIsEditMode] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const savingLockRef = useRef(false);
+  const savedProfileRef = useRef<FoodTrustProfile | null>(savedProfile);
+  const registrationRef = useRef<RegistrationRecord | null>(registration);
+  const premisesAssessmentRef = useRef<PremisesAssessmentRecord | null>(premisesAssessment);
+  const premisesPhotosRef = useRef<PhotoEvidence[]>(premisesPhotos);
+  const assessmentSessionRef = useRef<AssessmentSession | null>(assessmentSession);
+
+  useEffect(() => {
+    savedProfileRef.current = savedProfile;
+  }, [savedProfile]);
+
+  useEffect(() => {
+    registrationRef.current = registration;
+  }, [registration]);
+
+  useEffect(() => {
+    premisesAssessmentRef.current = premisesAssessment;
+  }, [premisesAssessment]);
+
+  useEffect(() => {
+    premisesPhotosRef.current = premisesPhotos;
+  }, [premisesPhotos]);
+
+  useEffect(() => {
+    assessmentSessionRef.current = assessmentSession;
+  }, [assessmentSession]);
 
   useEffect(() => {
     let active = true;
@@ -182,6 +232,14 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
         if (storedSession) {
           setSession(storedSession);
         }
+        registerProfileSyncAppStateListener();
+        registerDocumentSyncAppStateListener();
+        registerEvidenceSyncAppStateListener();
+        registerQuestionnaireSyncAppStateListener();
+        void processPendingProfileSync().catch(() => {});
+        void processPendingDocumentSync().catch(() => {});
+        void processPendingEvidenceSync().catch(() => {});
+        void processPendingQuestionnaireSync().catch(() => {});
 
         if (storedProfile) {
           setSavedProfile(storedProfile);
@@ -224,6 +282,10 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
     void hydrate();
     return () => {
       active = false;
+      cleanupProfileSyncAppStateListener();
+      cleanupDocumentSyncAppStateListener();
+      cleanupEvidenceSyncAppStateListener();
+      cleanupQuestionnaireSyncAppStateListener();
     };
   }, []);
 
@@ -263,6 +325,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
   const completeAuth = useCallback(
     async (newSession: AuthSession) => {
       setSession(newSession);
+      void ensureDevAnonSessionAfterDemoOtp(newSession.mobileNumber).catch(() => {});
 
       const existingProfile = savedProfile ?? (await profileRepository.getSavedProfile());
       if (existingProfile) {
@@ -310,6 +373,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
 
   const logoutDemo = useCallback(async () => {
     await demoAuthService.clearSession();
+    await signOutDevAnonSession({ clearBinding: false });
     setSession(null);
   }, []);
 
@@ -360,6 +424,22 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
         const next: OnboardingDraft = {
           ...prev,
           ownerSubview: subview,
+          updatedAt: new Date().toISOString(),
+        };
+        persistDraft(next);
+        return next;
+      });
+    },
+    [persistDraft]
+  );
+
+  const setBusinessSubview = useCallback(
+    (subview: 'details' | 'schedule') => {
+      setDraft((prev) => {
+        if (!prev || prev.businessSubview === subview) return prev;
+        const next: OnboardingDraft = {
+          ...prev,
+          businessSubview: subview,
           updatedAt: new Date().toISOString(),
         };
         persistDraft(next);
@@ -429,6 +509,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
       setSavedProfile(saved);
       setDraft(null);
       setIsEditMode(false);
+      void enqueueAndFlushProfileSync(saved).catch(() => {});
       return saved;
     } finally {
       savingLockRef.current = false;
@@ -439,6 +520,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
   const deleteSavedProfile = useCallback(async () => {
     await profileRepository.deleteAllProfileData();
     await demoAuthService.clearSession();
+    await signOutDevAnonSession({ clearBinding: true });
     setSavedProfile(null);
     setDraft(null);
     setRegistration(null);
@@ -466,16 +548,24 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
       updater: (prev: RegistrationRecord) => RegistrationRecord,
       step?: RegistrationStepKey
     ) => {
-      const base = registration ?? createEmptyRegistrationRecord(savedProfile);
+      const existing = registrationRef.current;
+      const base = existing ?? createEmptyRegistrationRecord(savedProfileRef.current);
       const next = updater(base);
       const withStep: RegistrationRecord = {
         ...next,
         lastStep: step ?? next.lastStep,
       };
+
+      if (existing !== null && deepEqualIgnoringKeys(existing, withStep)) {
+        return;
+      }
+
+      registrationRef.current = withStep;
       setRegistration(withStep);
       await registrationRepository.saveRegistration(withStep);
+      void enqueueAndFlushRegistrationSync(withStep).catch(() => {});
     },
-    [registration, savedProfile]
+    []
   );
 
   const deleteRegistrationAndDocs = useCallback(async () => {
@@ -492,6 +582,10 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
     () => generatePhotographyRequirements(savedProfile, registration),
     [registration, savedProfile]
   );
+  const premisesRequirementsRef = useRef(premisesRequirements);
+  useEffect(() => {
+    premisesRequirementsRef.current = premisesRequirements;
+  }, [premisesRequirements]);
 
   const premisesProgress = useMemo(
     () =>
@@ -524,14 +618,15 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
       updater: (prev: PremisesAssessmentRecord) => PremisesAssessmentRecord,
       step?: PremisesStepKey
     ) => {
-      const pid = savedProfile?.id ?? 'default';
-      const base = premisesAssessment ?? createEmptyPremisesAssessment(pid, pid);
+      const existing = premisesAssessmentRef.current;
+      const pid = savedProfileRef.current?.id ?? 'default';
+      const base = existing ?? createEmptyPremisesAssessment(pid, pid);
       const next = updater(base);
       const nextPhotos = await photoEvidenceRepository.getPhotosByAssessment(
         next.assessmentId
       );
       const nextProgress = getChecklistProgress(
-        premisesRequirements,
+        premisesRequirementsRef.current,
         next.requirements,
         nextPhotos
       );
@@ -541,11 +636,17 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
         overallStatus,
         lastStep: step ?? next.lastStep,
       };
+
+      if (existing !== null && deepEqualIgnoringKeys(existing, withMeta)) {
+        return;
+      }
+
+      premisesAssessmentRef.current = withMeta;
       setPremisesAssessment(withMeta);
       setPremisesPhotos(nextPhotos);
       await premisesAssessmentRepository.saveAssessment(withMeta);
     },
-    [premisesAssessment, premisesRequirements, savedProfile?.id]
+    []
   );
 
   const markRequirementReason = useCallback(
@@ -567,8 +668,22 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
           },
         },
       }));
+      const assess = premisesAssessment ?? createEmptyPremisesAssessment(savedProfile?.id ?? 'default', savedProfile?.id ?? 'default');
+      void getActiveSupabaseSessionUid()
+        .then(async (uid) => {
+          if (!uid) return;
+          await enqueueNonCapturedRequirementEvidence(uid, {
+            localProfileId: savedProfile?.id ?? assess.profileId,
+            localAssessmentId: assess.assessmentId,
+            requirementId,
+            status,
+            reasonText,
+          });
+          await processPendingEvidenceSync();
+        })
+        .catch(() => {});
     },
-    [updatePremisesAssessment]
+    [premisesAssessment, savedProfile?.id, updatePremisesAssessment]
   );
 
   const ensureAssessmentSession = useCallback((): AssessmentSession => {
@@ -580,6 +695,10 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
     () => getApplicableQuestions(savedProfile, assessmentSession?.answers ?? {}),
     [assessmentSession?.answers, savedProfile]
   );
+  const applicableQuestionsRef = useRef(applicableQuestions);
+  useEffect(() => {
+    applicableQuestionsRef.current = applicableQuestions;
+  }, [applicableQuestions]);
 
   const assessmentProgress = useMemo(() => {
     const ids = applicableQuestions.map((q) => q.id);
@@ -639,24 +758,42 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
 
   const saveQuestionAnswer = useCallback(
     async (questionId: string, selectedOptionIds: string[], otherText?: string) => {
-      const base = assessmentSession ?? createEmptyAssessmentSession(savedProfile);
+      const existing = assessmentSessionRef.current;
+      const profile = savedProfileRef.current;
+      const base = existing ?? createEmptyAssessmentSession(profile);
+      const trimmedOther = otherText?.trim() || undefined;
+      const prevAnswer = existing?.answers[questionId];
+
+      if (
+        existing !== null &&
+        prevAnswer &&
+        deepEqualIgnoringKeys(prevAnswer.selectedOptionIds, selectedOptionIds) &&
+        (prevAnswer.otherText || undefined) === trimmedOther
+      ) {
+        return existing;
+      }
+
       const nextAnswer: QuestionAnswer = {
         questionId,
-        selectedOptionIds,
-        otherText: otherText?.trim() || undefined,
+        selectedOptionIds: [...selectedOptionIds],
+        otherText: trimmedOther,
         updatedAt: new Date().toISOString(),
       };
       const nextAnswers = { ...base.answers, [questionId]: nextAnswer };
-      const nextApplicable = getApplicableQuestions(savedProfile, nextAnswers).map(
-        (q) => q.id
-      );
+      const nextApplicableDefs = getApplicableQuestions(profile, nextAnswers);
+      const nextApplicable = nextApplicableDefs.map((q) => q.id);
       const nextProgress = computeAssessmentProgress(nextApplicable, nextAnswers);
+      const linkedEvidenceIds = collectLinkedEvidenceIds(
+        nextApplicableDefs,
+        premisesPhotosRef.current
+      );
 
       const updated: AssessmentSession = {
         ...base,
         answers: nextAnswers,
         applicableQuestionIds: nextApplicable,
         completedCategories: nextProgress.completedCategories,
+        linkedEvidenceIds,
         status:
           nextProgress.remainingCount === 0 && nextProgress.totalApplicable > 0
             ? 'COMPLETED'
@@ -667,37 +804,71 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
             : null,
       };
 
+      assessmentSessionRef.current = updated;
       setAssessmentSession(updated);
       await assessmentRepository.saveSession(updated);
+      void enqueueAndFlushQuestionnaireSync(updated, {
+        immediate: updated.status === 'COMPLETED',
+      }).catch(() => {});
       return updated;
     },
-    [assessmentSession, savedProfile]
+    []
   );
 
-  const setAssessmentIndex = useCallback(
-    async (index: number) => {
-      const base = assessmentSession ?? createEmptyAssessmentSession(savedProfile);
-      const safeIdx = Math.max(
-        0,
-        Math.min(index, Math.max(0, applicableQuestions.length - 1))
-      );
-      const updated: AssessmentSession = { ...base, currentIndex: safeIdx };
-      setAssessmentSession(updated);
-      await assessmentRepository.saveSession(updated);
-    },
-    [applicableQuestions.length, assessmentSession, savedProfile]
-  );
+  const setAssessmentIndex = useCallback(async (index: number) => {
+    const existing = assessmentSessionRef.current;
+    const base = existing ?? createEmptyAssessmentSession(savedProfileRef.current);
+    const maxIdx = Math.max(0, applicableQuestionsRef.current.length - 1);
+    const safeIdx = Math.max(0, Math.min(index, maxIdx));
 
-  const completeHygieneAssessment = useCallback(async () => {
-    const base = assessmentSession ?? createEmptyAssessmentSession(savedProfile);
-    const updated: AssessmentSession = {
-      ...base,
-      status: 'COMPLETED',
-      completedAt: new Date().toISOString(),
-    };
+    if (existing !== null && existing.currentIndex === safeIdx) {
+      return;
+    }
+
+    const updated: AssessmentSession = { ...base, currentIndex: safeIdx };
+    assessmentSessionRef.current = updated;
     setAssessmentSession(updated);
     await assessmentRepository.saveSession(updated);
-  }, [assessmentSession, savedProfile]);
+    void enqueueAndFlushQuestionnaireSync(updated).catch(() => {});
+  }, []);
+
+  const completeHygieneAssessment = useCallback(async () => {
+    const existing = assessmentSessionRef.current;
+    const profile = savedProfileRef.current;
+    const base = existing ?? createEmptyAssessmentSession(profile);
+    const nextApplicableDefs = getApplicableQuestions(profile, base.answers);
+    const nextApplicable = nextApplicableDefs.map((q) => q.id);
+    const nextProgress = computeAssessmentProgress(nextApplicable, base.answers);
+    const linkedEvidenceIds = collectLinkedEvidenceIds(
+      nextApplicableDefs,
+      premisesPhotosRef.current
+    );
+    const hasMissingRequired = nextApplicableDefs.some(
+      (q) => q.required && !isQuestionAnswered(base.answers[q.id])
+    );
+    const nextStatus = hasMissingRequired ? 'IN_PROGRESS' : 'COMPLETED';
+
+    const updated: AssessmentSession = {
+      ...base,
+      applicableQuestionIds: nextApplicable,
+      completedCategories: nextProgress.completedCategories,
+      linkedEvidenceIds,
+      status: nextStatus,
+      completedAt:
+        nextStatus === 'COMPLETED'
+          ? base.completedAt ?? new Date().toISOString()
+          : null,
+    };
+
+    if (existing !== null && deepEqualIgnoringKeys(existing, updated)) {
+      return;
+    }
+
+    assessmentSessionRef.current = updated;
+    setAssessmentSession(updated);
+    await assessmentRepository.saveSession(updated);
+    void enqueueAndFlushQuestionnaireSync(updated, { immediate: true }).catch(() => {});
+  }, []);
 
   const t = useMemo(() => TRANSLATIONS[language], [language]);
 
@@ -730,6 +901,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
       updateDraftProfile,
       setDraftStep,
       setOwnerSubview,
+      setBusinessSubview,
       setAccuracyConfirmed,
       startEditingSavedProfile,
       cancelEditing,
@@ -776,6 +948,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
       updateDraftProfile,
       setDraftStep,
       setOwnerSubview,
+      setBusinessSubview,
       setAccuracyConfirmed,
       startEditingSavedProfile,
       cancelEditing,

@@ -1,40 +1,28 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Colors } from '@/constants/tokens';
-import { Art } from '@/features/foodtrustUI/ui';
-import { AppText } from './AppText';
+import { FoodTrustBrandMark } from '@/components/brand/FoodTrustBrandMark';
 
 export interface BrandSymbolProps {
   size?: number;
   showWordmark?: boolean;
   animated?: boolean;
+  variant?: 'onLight' | 'onDark';
 }
 
 /**
- * FoodTrust brand mark using the supplied FoodTrust-UI vector artwork.
+ * FoodTrust brand mark wrapper preserving existing BrandSymbol API.
  */
 export function BrandSymbol({
   size = 76,
   showWordmark = false,
+  animated = false,
+  variant = 'onLight',
 }: BrandSymbolProps) {
   return (
-    <View style={styles.wrap}>
-      <Art name="mark" w={size} />
-      {showWordmark ? (
-        <AppText variant="headingLg" color={Colors.textPrimary} style={styles.wordmark}>
-          FoodTrust
-        </AppText>
-      ) : null}
-    </View>
+    <FoodTrustBrandMark
+      size={size}
+      showWordmark={showWordmark}
+      animated={animated}
+      variant={variant}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    alignItems: 'center',
-    gap: 10,
-  },
-  wordmark: {
-    letterSpacing: -0.65,
-  },
-});

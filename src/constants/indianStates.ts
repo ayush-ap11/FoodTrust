@@ -42,3 +42,36 @@ export const INDIAN_STATES_AND_UTS: IndianStateOption[] = [
   { code: 'UK', name: 'Uttarakhand', type: 'state' },
   { code: 'WB', name: 'West Bengal', type: 'state' },
 ];
+
+const STATE_ALIASES: Record<string, string[]> = {
+  DL: ['delhi', 'new delhi', 'दिल्ली', 'नई दिल्ली'],
+  MH: ['maharashtra', 'bombay', 'mumbai', 'pune', 'महाराष्ट्र'],
+  KA: ['karnataka', 'bangalore', 'bengaluru', 'कर्नाटक'],
+  TN: ['tamil nadu', 'madras', 'chennai', 'तमिलनाडु', 'तमिळनाडू'],
+  UP: ['uttar pradesh', 'उत्तर प्रदेश'],
+  GJ: ['gujarat', 'गुजरात', 'गुजराथ'],
+  RJ: ['rajasthan', 'राजस्थान'],
+  WB: ['west bengal', 'calcutta', 'kolkata', 'पश्चिम बंगाल'],
+  OD: ['odisha', 'orissa', 'ओडिशा'],
+  PY: ['puducherry', 'pondicherry', 'पुडुचेरी'],
+  TS: ['telangana', 'hyderabad', 'तेलंगाना'],
+  AP: ['andhra pradesh', 'आंध्र प्रदेश'],
+  KL: ['kerala', 'केरल', 'केरळ'],
+  PB: ['punjab', 'पंजाब'],
+  HR: ['haryana', 'हरियाणा'],
+  MP: ['madhya pradesh', 'मध्य प्रदेश'],
+  BR: ['bihar', 'बिहार'],
+  GA: ['goa', 'गोवा'],
+};
+
+export function searchIndianStates(query: string): IndianStateOption[] {
+  const q = query.normalize('NFC').trim().toLowerCase();
+  if (!q) return INDIAN_STATES_AND_UTS;
+  return INDIAN_STATES_AND_UTS.filter((item) => {
+    if (item.name.toLowerCase().includes(q) || item.code.toLowerCase() === q) {
+      return true;
+    }
+    const aliases = STATE_ALIASES[item.code] ?? [];
+    return aliases.some((a) => a.toLowerCase().includes(q));
+  });
+}

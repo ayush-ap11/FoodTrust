@@ -31,6 +31,7 @@ function triggerTick() {
 interface WheelColumnProps<T extends string | number> {
   items: T[];
   selectedIndex: number;
+  open: boolean;
   formatItem: (item: T) => string;
   onSelectIndex: (idx: number) => void;
   accessibilityLabel: string;
@@ -39,25 +40,34 @@ interface WheelColumnProps<T extends string | number> {
 function WheelColumn<T extends string | number>({
   items,
   selectedIndex,
+  open,
   formatItem,
   onSelectIndex,
   accessibilityLabel,
 }: WheelColumnProps<T>) {
   const listRef = useRef<ComponentRef<typeof FlatList<T>>>(null);
   const lastIndexRef = useRef(selectedIndex);
+  const initialIndexRef = useRef(selectedIndex);
 
   useEffect(() => {
-    lastIndexRef.current = selectedIndex;
+    initialIndexRef.current = selectedIndex;
+  }, [selectedIndex]);
+
+  // Only scroll to the saved position when the modal opens — never during user scrolling
+  useEffect(() => {
+    if (!open) return;
+    const target = Math.max(0, Math.min(items.length - 1, initialIndexRef.current));
+    lastIndexRef.current = target;
     const timer = setTimeout(() => {
       listRef.current?.scrollToIndex({
-        index: Math.max(0, Math.min(items.length - 1, selectedIndex)),
+        index: target,
         animated: false,
       });
-    }, 30);
+    }, 35);
     return () => clearTimeout(timer);
-  }, [items.length, selectedIndex]);
+  }, [items.length, open]);
 
-  const handleOffset = useCallback(
+  const commitOffset = useCallback(
     (offsetY: number) => {
       const idx = Math.max(
         0,
@@ -89,9 +99,13 @@ function WheelColumn<T extends string | number>({
           offset: ITEM_HEIGHT * index,
           index,
         })}
-        onScroll={(e) => handleOffset(e.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={16}
-        onMomentumScrollEnd={(e) => handleOffset(e.nativeEvent.contentOffset.y)}
+        onScrollEndDrag={(e) => {
+          const vel = e.nativeEvent.velocity?.y ?? 0;
+          if (Math.abs(vel) < 0.05) {
+            commitOffset(e.nativeEvent.contentOffset.y);
+          }
+        }}
+        onMomentumScrollEnd={(e) => commitOffset(e.nativeEvent.contentOffset.y)}
         renderItem={({ item, index }) => {
           const isSelected = index === selectedIndex;
           return (
@@ -212,6 +226,7 @@ export function Time12Picker({
               <WheelColumn
                 items={HOURS}
                 selectedIndex={hourIndex}
+                open={open}
                 formatItem={(h) => String(h).padStart(2, '0')}
                 accessibilityLabel="Hour"
                 onSelectIndex={(idx) =>
@@ -226,6 +241,7 @@ export function Time12Picker({
               <WheelColumn
                 items={SIXTY}
                 selectedIndex={minuteIndex}
+                open={open}
                 formatItem={(m) => String(m).padStart(2, '0')}
                 accessibilityLabel="Minute"
                 onSelectIndex={(idx) =>
@@ -240,6 +256,7 @@ export function Time12Picker({
               <WheelColumn
                 items={SIXTY}
                 selectedIndex={secondIndex}
+                open={open}
                 formatItem={(s) => String(s).padStart(2, '0')}
                 accessibilityLabel="Second"
                 onSelectIndex={(idx) =>
@@ -250,6 +267,7 @@ export function Time12Picker({
               <WheelColumn
                 items={PERIODS}
                 selectedIndex={periodIndex}
+                open={open}
                 formatItem={(p) => p}
                 accessibilityLabel="AM or PM"
                 onSelectIndex={(idx) =>

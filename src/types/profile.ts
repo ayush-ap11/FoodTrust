@@ -185,6 +185,7 @@ export interface OnboardingDraft {
   schemaVersion: number;
   lastStep: OnboardingStepKey;
   ownerSubview?: 'contact' | 'work';
+  businessSubview?: 'details' | 'schedule';
   updatedAt: string;
   profile: FoodTrustProfile;
   accuracyConfirmed: boolean;

@@ -1,22 +1,73 @@
-import { router, useFocusEffect } from 'expo-router';
-import { Plus, Sparkles, X } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native';
-import { AppButton } from '@/components/ui/AppButton';
-import { AppInput } from '@/components/ui/AppInput';
-import { AppText } from '@/components/ui/AppText';
-import { BottomActionBar } from '@/components/ui/BottomActionBar';
-import { ErrorMessage } from '@/components/ui/ErrorMessage';
-import { GlassCard } from '@/components/ui/GlassCard';
-import { MultiSelectChip } from '@/components/ui/MultiSelectChip';
-import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { ScreenHeader } from '@/components/ui/ScreenHeader';
-import { Choices } from '@/features/foodtrustUI/ui';
-import { DIETARY_CATEGORIES, FOOD_TYPES, NON_VEG_FOOD_TYPES } from '@/constants/foodOptions';
-import { Colors, Radii, Spacing } from '@/constants/tokens';
+import { BlurTargetView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import {
+  CircleAlert,
+  CircleCheck,
+  Flame,
+  Info,
+  MapPin,
+  Package,
+  Plus,
+  Snowflake,
+  Soup,
+  Sparkles,
+  Store,
+  ThermometerSnowflake,
+  Utensils,
+  X,
+} from 'lucide-react-native';
+import React, {
+  type ComponentRef,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthTopBar } from '@/components/auth/AuthTopBar';
+import { GlassPanel } from '@/components/glass/GlassPanel';
+import { PremiumActionButton } from '@/components/glass/PremiumActionButton';
+import { LanguagePickerModal } from '@/components/navigation/LanguagePickerModal';
+import { FoodSelectionTile } from '@/components/onboarding/FoodSelectionTile';
+import { OnboardingProgressBar } from '@/components/onboarding/OnboardingProgressBar';
+import { AnimatedSegmentedControl } from '@/components/ui/AnimatedSegmentedControl';
+import { renderBusinessCategoryAsset } from '@/constants/businessCategoryAssets';
+import {
+  DIETARY_CATEGORIES,
+  FOOD_TYPES,
+  NON_VEG_FOOD_TYPES,
+} from '@/constants/foodOptions';
+import {
+  BrandPalette,
+  Colors,
+  DimensionsToken,
+  FontFamily,
+  RefinedTypography,
+  Spacing,
+} from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
-import { formatMessage } from '@/i18n';
-import type { DietaryCategory, FoodTypeId, PracticeQuestionKey } from '@/types/profile';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { formatMessage, SUPPORTED_LANGUAGES } from '@/i18n';
+import type {
+  DietaryCategory,
+  FoodTypeId,
+  PracticeQuestionKey,
+} from '@/types/profile';
 import {
   getAvailableFoodTypes,
   getRelevantPracticeQuestions,
@@ -24,10 +75,41 @@ import {
 } from '@/utils/foodQuestions';
 import { normalizeText, validateFoodDetails } from '@/utils/validation';
 
+function getPracticeIcon(key: PracticeQuestionKey) {
+  const color = BrandPalette.emerald;
+  switch (key) {
+    case 'preparesOnSite':
+      return <Store size={17} color={color} strokeWidth={2.1} />;
+    case 'storesPreparedFood':
+      return <Package size={17} color={color} strokeWidth={2.1} />;
+    case 'usesRefrigeration':
+      return <ThermometerSnowflake size={17} color={color} strokeWidth={2.1} />;
+    case 'usesFryingOil':
+      return <Flame size={17} color={color} strokeWidth={2.1} />;
+    case 'usesIce':
+      return <Snowflake size={17} color={color} strokeWidth={2.1} />;
+    case 'handlesRawMeat':
+      return <Utensils size={17} color={color} strokeWidth={2.1} />;
+    case 'preparesFreshChutneys':
+      return <Soup size={17} color={color} strokeWidth={2.1} />;
+  }
+}
+
 export default function FoodDetailsScreen() {
-  const { t, draft, updateDraftProfile, setDraftStep } = useFoodTrust();
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const { t, language, draft, updateDraftProfile, setDraftStep } = useFoodTrust();
+  const reducedMotion = useReducedMotion();
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+
   const [customInput, setCustomInput] = useState('');
-  const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState('');
+  const [langModalVisible, setLangModalVisible] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(false);
+
+  const blurTargetRef = useRef<ComponentRef<typeof View>>(null);
+  const submittingRef = useRef(false);
 
   const foodDetails = draft?.profile.foodDetails;
   const categories = draft?.profile.categories;
@@ -57,6 +139,11 @@ export default function FoodDetailsScreen() {
     return getAvailableFoodTypes(FOOD_TYPES, foodDetails.dietaryCategory);
   }, [foodDetails]);
 
+  const remainingFoodTypes = useMemo(() => {
+    const suggestedSet = new Set(suggested);
+    return availableFoodTypes.filter((id) => !suggestedSet.has(id));
+  }, [availableFoodTypes, suggested]);
+
   const relevantQuestions = useMemo(() => {
     if (!foodDetails || !categories) return [];
     return getRelevantPracticeQuestions({
@@ -66,43 +153,66 @@ export default function FoodDetailsScreen() {
     });
   }, [categories, foodDetails]);
 
+  const toggleFoodType = useCallback(
+    (foodId: FoodTypeId) => {
+      if (error) setError('');
+      updateDraftProfile((prev) => {
+        const exists = prev.foodDetails.foodTypes.includes(foodId);
+        const next = exists
+          ? prev.foodDetails.foodTypes.filter((f) => f !== foodId)
+          : [...prev.foodDetails.foodTypes, foodId];
+        return {
+          ...prev,
+          foodDetails: { ...prev.foodDetails, foodTypes: next },
+        };
+      }, 'food-details');
+    },
+    [error, updateDraftProfile]
+  );
+
   if (!foodDetails || !categories) return null;
 
-  const errors = submitted ? validateFoodDetails(foodDetails, categories) : {};
+  const horizontalPad = width < 350 ? 16 : DimensionsToken.horizontalPadding;
+  const currentLangLabel =
+    SUPPORTED_LANGUAGES.find((l) => l.code === language)?.nativeLabel ?? 'English';
+  const progressLabel = formatMessage(t.common.stepOf, { current: 4, total: 6 });
 
-  function selectDietary(dietary: DietaryCategory) {
-    updateDraftProfile((prev) => {
-      const nextFoods =
-        dietary === 'veg'
-          ? prev.foodDetails.foodTypes.filter((f) => !NON_VEG_FOOD_TYPES.includes(f))
-          : prev.foodDetails.foodTypes;
-      return {
+  const tileCols =
+    width < 310 || fontScale > 1.4
+      ? 1
+      : width >= 360 && fontScale <= 1.15
+        ? 3
+        : 2;
+
+  const totalSelectedCount =
+    foodDetails.foodTypes.length + foodDetails.customFoodItems.length;
+
+  const hasVegConflict =
+    foodDetails.dietaryCategory === 'veg' &&
+    foodDetails.foodTypes.some((f) => NON_VEG_FOOD_TYPES.includes(f));
+
+  const selectDietary = (dietary: DietaryCategory) => {
+    if (error) setError('');
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    // Preserve previously selected foods without silently deleting them
+    updateDraftProfile(
+      (prev) => ({
         ...prev,
         foodDetails: {
           ...prev.foodDetails,
           dietaryCategory: dietary,
-          foodTypes: nextFoods,
         },
-      };
-    }, 'food-details');
-  }
+      }),
+      'food-details'
+    );
+  };
 
-  function toggleFoodType(foodId: FoodTypeId) {
-    updateDraftProfile((prev) => {
-      const exists = prev.foodDetails.foodTypes.includes(foodId);
-      const next = exists
-        ? prev.foodDetails.foodTypes.filter((f) => f !== foodId)
-        : [...prev.foodDetails.foodTypes, foodId];
-      return {
-        ...prev,
-        foodDetails: { ...prev.foodDetails, foodTypes: next },
-      };
-    }, 'food-details');
-  }
-
-  function addCustomFood() {
+  const addCustomFood = () => {
     const clean = normalizeText(customInput);
     if (!clean) return;
+    if (error) setError('');
     updateDraftProfile((prev) => {
       if (prev.foodDetails.customFoodItems.includes(clean)) return prev;
       return {
@@ -114,320 +224,615 @@ export default function FoodDetailsScreen() {
       };
     }, 'food-details');
     setCustomInput('');
-  }
+  };
 
-  function removeCustomFood(item: string) {
-    updateDraftProfile((prev) => ({
-      ...prev,
-      foodDetails: {
-        ...prev.foodDetails,
-        customFoodItems: prev.foodDetails.customFoodItems.filter((x) => x !== item),
-      },
-    }), 'food-details');
-  }
+  const removeCustomFood = (item: string) => {
+    updateDraftProfile(
+      (prev) => ({
+        ...prev,
+        foodDetails: {
+          ...prev.foodDetails,
+          customFoodItems: prev.foodDetails.customFoodItems.filter((x) => x !== item),
+        },
+      }),
+      'food-details'
+    );
+  };
 
-  function setPractice(key: PracticeQuestionKey, value: boolean) {
-    updateDraftProfile((prev) => ({
-      ...prev,
-      foodDetails: {
-        ...prev.foodDetails,
-        practices: { ...prev.foodDetails.practices, [key]: value },
-      },
-    }), 'food-details');
-  }
+  const setPractice = (key: PracticeQuestionKey, value: boolean) => {
+    if (error) setError('');
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    updateDraftProfile(
+      (prev) => ({
+        ...prev,
+        foodDetails: {
+          ...prev.foodDetails,
+          practices: { ...prev.foodDetails.practices, [key]: value },
+        },
+      }),
+      'food-details'
+    );
+  };
 
-  function handleContinue() {
+  const handleContinue = async () => {
+    if (submittingRef.current || isCompleted) return;
     Keyboard.dismiss();
-    setSubmitted(true);
-    if (!foodDetails || !categories) return;
+
     const validationErrors = validateFoodDetails(foodDetails, categories);
     if (Object.keys(validationErrors).length > 0) {
+      if (validationErrors.dietaryCategory) {
+        setError(t.foodDetails.errors.dietaryCategory);
+      } else if (validationErrors.foodTypes) {
+        setError(t.foodDetails.errors.foodTypes);
+      } else if (validationErrors.practices) {
+        setError(t.foodDetails.errors.practices);
+      }
       return;
     }
-    router.push('/(onboarding)/business-address');
-  }
 
-  return (
-    <ScreenContainer
-      header={
-        <ScreenHeader
-          title={t.foodDetails.title}
-          subtitle={t.foodDetails.subtitle}
-          backLabel={t.common.back}
-          onBack={() => router.back()}
-          step={{
-            current: 4,
-            total: 6,
-            label: formatMessage(t.common.stepOf, { current: 4, total: 6 }),
-          }}
-        />
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setError('');
+    try {
+      setIsCompleted(true);
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      footer={
-        <BottomActionBar
-          secondaryAction={{
-            label: t.common.back,
-            onPress: () => router.back(),
-          }}
-          primaryAction={{
-            label: t.common.continue,
-            onPress: handleContinue,
-          }}
-        />
+      if (!reducedMotion) {
+        await new Promise((resolve) => setTimeout(resolve, 260));
       }
-    >
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.foodDetails.dietaryLabel} *
-        </AppText>
-        <Choices
-          label={t.foodDetails.dietaryLabel}
-          list={DIETARY_CATEGORIES.map((opt) => t.foodDetails.dietaryOptions[opt])}
-          selected={DIETARY_CATEGORIES.indexOf(foodDetails.dietaryCategory as DietaryCategory)}
-          onSelect={(idx) => {
-            const picked = DIETARY_CATEGORIES[idx];
-            if (picked) selectDietary(picked);
-          }}
-        />
-        {errors.dietaryCategory ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {t.foodDetails.errors.dietaryCategory}
-          </AppText>
-        ) : null}
-      </View>
+      if (params.returnTo === 'review') {
+        router.replace('/(onboarding)/profile-review');
+      } else {
+        router.push('/(onboarding)/business-address');
+      }
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
-      {suggested.length > 0 ? (
-        <GlassCard variant="mint" style={styles.suggestedCard}>
-          <View style={styles.suggestedHeader}>
-            <Sparkles size={16} color={Colors.forestGreen} strokeWidth={2} />
-            <AppText variant="label" color={Colors.forestGreen}>
-              {t.foodDetails.suggestedLabel}
-            </AppText>
-          </View>
-          <View style={styles.chipWrap}>
-            {suggested.map((foodId) => (
-              <MultiSelectChip
-                key={foodId}
-                label={t.foodDetails.foodTypes[foodId]}
-                selected={foodDetails.foodTypes.includes(foodId)}
-                highlighted
-                onPress={() => toggleFoodType(foodId)}
+  const renderTileGrid = (items: FoodTypeId[]) => {
+    const rows: FoodTypeId[][] = [];
+    for (let i = 0; i < items.length; i += tileCols) {
+      rows.push(items.slice(i, i + tileCols));
+    }
+    return (
+      <View style={styles.tileGrid}>
+        {rows.map((row, rIdx) => (
+          <View key={rIdx} style={styles.tileRow}>
+            {row.map((id) => (
+              <FoodSelectionTile
+                key={id}
+                foodId={id}
+                label={t.foodDetails.foodTypes[id]}
+                selected={foodDetails.foodTypes.includes(id)}
+                onPress={toggleFoodType}
               />
             ))}
+            {row.length < tileCols
+              ? Array.from({ length: tileCols - row.length }).map((_, padIdx) => (
+                  <View key={`pad-${padIdx}`} style={styles.tileSpacer} />
+                ))
+              : null}
           </View>
-        </GlassCard>
-      ) : null}
-
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.foodDetails.foodTypesLabel} *
-        </AppText>
-        <View style={styles.chipWrap}>
-          {availableFoodTypes.map((foodId) => (
-            <MultiSelectChip
-              key={foodId}
-              label={t.foodDetails.foodTypes[foodId]}
-              selected={foodDetails.foodTypes.includes(foodId)}
-              highlighted={suggested.includes(foodId)}
-              onPress={() => toggleFoodType(foodId)}
-            />
-          ))}
-        </View>
-        {errors.foodTypes ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {t.foodDetails.errors.foodTypes}
-          </AppText>
-        ) : null}
+        ))}
       </View>
+    );
+  };
 
-      <View style={styles.section}>
-        <View style={styles.customRow}>
-          <View style={styles.customInputWrap}>
-            <AppInput
-              label={t.foodDetails.customFoodLabel}
-              placeholder={t.foodDetails.customFoodPlaceholder}
-              optionalLabel={t.common.optional}
-              value={customInput}
-              maxLength={40}
-              onChangeText={setCustomInput}
-              onSubmitEditing={addCustomFood}
-            />
-          </View>
-          <View style={styles.addBtnWrap}>
-            <AppButton
-              label={t.common.add}
-              variant="secondary"
-              leftIcon={<Plus size={16} color={Colors.forestGreen} strokeWidth={2.2} />}
-              disabled={normalizeText(customInput).length === 0}
-              onPress={addCustomFood}
-            />
-          </View>
-        </View>
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <StatusBar style="dark" />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          style={styles.flex}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.sm },
+          ]}
+        >
+          <View style={styles.innerMax}>
+            {/* Top Navigation + Progress */}
+            <BlurTargetView ref={blurTargetRef} style={styles.headerWrap}>
+              <View style={[styles.headerBlock, { paddingHorizontal: horizontalPad }]}>
+                <AuthTopBar
+                  onBack={() => router.back()}
+                  backLabel={t.common.back}
+                  languageLabel={currentLangLabel}
+                  onPressLanguage={() => setLangModalVisible(true)}
+                  languageButtonLabel={t.common.changeLanguage}
+                  disabled={isSubmitting || isCompleted}
+                  blurTarget={blurTargetRef}
+                />
+                <OnboardingProgressBar
+                  step="food-details"
+                  subProgress={1}
+                  label={progressLabel}
+                />
 
-        {foodDetails.customFoodItems.length > 0 ? (
-          <View style={styles.chipWrap}>
-            {foodDetails.customFoodItems.map((item) => (
-              <Pressable
-                key={item}
-                onPress={() => removeCustomFood(item)}
-                style={styles.customTag}
-              >
-                <AppText variant="label" color={Colors.deepGreen}>
-                  {item}
-                </AppText>
-                <X size={14} color={Colors.forestGreen} strokeWidth={2.2} />
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.foodDetails.practicesLabel} *
-        </AppText>
-        {errors.practices ? (
-          <ErrorMessage message={t.foodDetails.errors.practices} />
-        ) : null}
-        <View style={styles.practiceGroup}>
-          {relevantQuestions.map((qKey, index) => {
-            const answer = foodDetails.practices[qKey];
-            return (
-              <View
-                key={qKey}
-                style={[styles.practiceRow, index > 0 && styles.practiceRowBorder]}
-              >
-                <AppText
-                  variant="body"
-                  color={Colors.textPrimary}
-                  style={styles.practiceQuestion}
-                >
-                  {t.foodDetails.practices[qKey]}
-                </AppText>
-                <View style={styles.binaryToggleGroup}>
-                  <Pressable
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: answer === true }}
-                    onPress={() => setPractice(qKey, true)}
-                    style={[
-                      styles.binaryPill,
-                      answer === true && styles.binaryPillSelected,
-                    ]}
-                  >
-                    <AppText
-                      variant="caption"
-                      color={answer === true ? Colors.white : Colors.textPrimary}
+                {/* Contextual Header with Selected Category Mini Artwork */}
+                <View style={styles.titleRow}>
+                  {categories.primaryCategory ? (
+                    <View style={styles.contextArt}>
+                      {renderBusinessCategoryAsset(categories.primaryCategory, 46)}
+                    </View>
+                  ) : null}
+                  <View style={styles.titleCol}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[
+                        RefinedTypography.mainHeading,
+                        styles.heading,
+                        fontScale > 1.2 && { fontSize: 22, lineHeight: 30 },
+                      ]}
                     >
-                      {t.common.yes}
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: answer === false }}
-                    onPress={() => setPractice(qKey, false)}
-                    style={[
-                      styles.binaryPill,
-                      answer === false && styles.binaryPillSelected,
-                    ]}
-                  >
-                    <AppText
-                      variant="caption"
-                      color={answer === false ? Colors.white : Colors.textPrimary}
-                    >
-                      {t.common.no}
-                    </AppText>
-                  </Pressable>
+                      {t.foodDetails.heading}
+                    </Text>
+                    <Text style={styles.supportingText}>
+                      {t.foodDetails.supportingText}
+                    </Text>
+                  </View>
                 </View>
               </View>
-            );
-          })}
-        </View>
-      </View>
-    </ScreenContainer>
+            </BlurTargetView>
+
+            {/* Main Frosted Glass Panel */}
+            <View style={[styles.panelOuter, { paddingHorizontal: horizontalPad }]}>
+              <GlassPanel
+                blurTarget={blurTargetRef}
+                blurIntensity={34}
+                borderRadius={26}
+                padding={width < 340 ? 14 : 18}
+                shadowStrength="medium"
+              >
+                <View style={styles.sectionsStack}>
+                  {/* 1. Dietary Preference */}
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionTitle}>
+                      {t.foodDetails.dietaryLabel}
+                    </Text>
+                    <AnimatedSegmentedControl
+                      options={DIETARY_CATEGORIES.map((d) => ({
+                        value: d,
+                        label: t.foodDetails.dietaryShort[d],
+                      }))}
+                      value={foodDetails.dietaryCategory}
+                      onChange={selectDietary}
+                      accessibilityLabel={t.foodDetails.dietaryLabel}
+                    />
+
+                    {hasVegConflict ? (
+                      <View style={styles.warningRow}>
+                        <Info size={15} color={Colors.warningText} strokeWidth={2.1} />
+                        <Text style={styles.warningText}>
+                          {t.foodDetails.vegConflictWarning}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  {/* 2. Food & Ingredient Categories */}
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.countHeader}>
+                      <Text style={styles.sectionTitle}>
+                        {t.foodDetails.foodTypesLabel}
+                      </Text>
+                      {totalSelectedCount > 0 ? (
+                        <Text style={styles.countText}>
+                          {formatMessage(t.foodDetails.selectedCount, {
+                            count: totalSelectedCount,
+                          })}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    {suggested.length > 0 ? (
+                      <View style={styles.subGroup}>
+                        <View style={styles.suggestedHeader}>
+                          <Sparkles
+                            size={15}
+                            color={BrandPalette.emerald}
+                            strokeWidth={2.2}
+                          />
+                          <Text style={styles.suggestedTitle}>
+                            {t.foodDetails.suggestedLabel}
+                          </Text>
+                        </View>
+                        {renderTileGrid(suggested)}
+                      </View>
+                    ) : null}
+
+                    {remainingFoodTypes.length > 0 ? (
+                      <View style={styles.subGroup}>
+                        {suggested.length > 0 ? (
+                          <Text style={styles.subGroupTitle}>
+                            {t.foodDetails.allFoodTypesLabel}
+                          </Text>
+                        ) : null}
+                        {renderTileGrid(remainingFoodTypes)}
+                      </View>
+                    ) : null}
+
+                    {/* Custom Food Item Input */}
+                    <View style={styles.customRow}>
+                      <TextInput
+                        testID="custom-food-input"
+                        accessibilityLabel={t.foodDetails.customFoodLabel}
+                        value={customInput}
+                        placeholder={t.foodDetails.customFoodPlaceholder}
+                        placeholderTextColor="#8B9B95"
+                        maxLength={50}
+                        onChangeText={setCustomInput}
+                        onSubmitEditing={addCustomFood}
+                        returnKeyType="done"
+                        style={styles.customInput}
+                      />
+                      <Pressable
+                        testID="add-custom-food-btn"
+                        accessibilityRole="button"
+                        accessibilityLabel={t.common.add}
+                        onPress={addCustomFood}
+                        style={({ pressed }) => [
+                          styles.addCustomBtn,
+                          pressed && styles.pressedSoft,
+                        ]}
+                      >
+                        <Plus size={18} color={BrandPalette.white} strokeWidth={2.4} />
+                      </Pressable>
+                    </View>
+
+                    {foodDetails.customFoodItems.length > 0 ? (
+                      <View style={styles.customChipsWrap}>
+                        {foodDetails.customFoodItems.map((item) => (
+                          <Pressable
+                            key={item}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${item}, remove`}
+                            onPress={() => removeCustomFood(item)}
+                            style={styles.customChip}
+                          >
+                            <Text style={styles.customChipText}>{item}</Text>
+                            <X
+                              size={13}
+                              color={BrandPalette.emerald}
+                              strokeWidth={2.4}
+                            />
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+
+                  {/* 3. Relevant Preparation Practices */}
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionTitle}>
+                      {t.foodDetails.practicesLabel}
+                    </Text>
+                    <View style={styles.practicesList}>
+                      {relevantQuestions.map((key, idx) => {
+                        const ans = foodDetails.practices[key];
+                        const val = ans === true ? 'yes' : ans === false ? 'no' : '';
+                        return (
+                          <View
+                            key={key}
+                            style={[
+                              styles.practiceRow,
+                              idx > 0 && styles.practiceDivider,
+                            ]}
+                          >
+                            <View style={styles.practiceHeader}>
+                              {getPracticeIcon(key)}
+                              <Text style={styles.practiceQuestion}>
+                                {t.foodDetails.practices[key]}
+                              </Text>
+                            </View>
+                            <AnimatedSegmentedControl<'yes' | 'no'>
+                              options={[
+                                { value: 'yes', label: t.common.yes },
+                                { value: 'no', label: t.common.no },
+                              ]}
+                              value={val}
+                              onChange={(choice) => setPractice(key, choice === 'yes')}
+                              accessibilityLabel={t.foodDetails.practices[key]}
+                            />
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
+
+                {error ? (
+                  <View style={styles.errorRow} accessibilityRole="alert">
+                    <CircleAlert size={16} color={Colors.error} strokeWidth={2.2} />
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                ) : null}
+
+                {isCompleted ? (
+                  <View style={styles.completionRow}>
+                    <CircleCheck
+                      size={16}
+                      color={BrandPalette.emerald}
+                      strokeWidth={2.3}
+                    />
+                    <MapPin size={15} color={BrandPalette.emerald} strokeWidth={2.2} />
+                    <Text style={styles.completionText}>
+                      {t.businessAddress.title}
+                    </Text>
+                  </View>
+                ) : null}
+              </GlassPanel>
+            </View>
+
+            {/* Primary Action */}
+            <View style={[styles.ctaWrap, { paddingHorizontal: horizontalPad }]}>
+              <PremiumActionButton
+                testID="food-continue-button"
+                label={
+                  params.returnTo === 'review'
+                    ? t.common.saveChanges
+                    : t.common.continue
+                }
+                onPress={handleContinue}
+                loading={isSubmitting}
+                disabled={isCompleted}
+              />
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <LanguagePickerModal
+        visible={langModalVisible}
+        onClose={() => setLangModalVisible(false)}
+      />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  section: {
-    gap: Spacing.xs + 2,
+  safeArea: {
+    flex: 1,
+    backgroundColor: BrandPalette.white,
   },
-  listGap: {
-    gap: Spacing.xs,
+  flex: {
+    flex: 1,
   },
-  suggestedCard: {
-    gap: Spacing.sm,
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  innerMax: {
+    width: '100%',
+    maxWidth: DimensionsToken.maxContentWidth,
+    alignSelf: 'center',
+    flexGrow: 1,
+  },
+  headerWrap: {
+    backgroundColor: BrandPalette.white,
+  },
+  headerBlock: {
+    paddingTop: Spacing.xs,
+    gap: 10,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 4,
+  },
+  contextArt: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
+    backgroundColor: '#F4F8F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  heading: {
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  supportingText: {
+    fontFamily: FontFamily.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: BrandPalette.secondaryText,
+    includeFontPadding: false,
+  },
+  panelOuter: {
+    width: '100%',
+    marginTop: Spacing.xs,
+  },
+  sectionsStack: {
+    gap: 20,
+  },
+  sectionBlock: {
+    gap: 10,
+  },
+  sectionTitle: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 15,
+    lineHeight: 22,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  warningRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: Colors.warningSurface,
+  },
+  warningText: {
+    flex: 1,
+    fontFamily: FontFamily.regular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.warningText,
+    includeFontPadding: false,
+  },
+  countHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  countText: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 12,
+    color: BrandPalette.emerald,
+    includeFontPadding: false,
+  },
+  subGroup: {
+    gap: 8,
   },
   suggestedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  chipWrap: {
+  suggestedTitle: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 13,
+    color: BrandPalette.emerald,
+    includeFontPadding: false,
+  },
+  subGroupTitle: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    color: BrandPalette.secondaryText,
+    includeFontPadding: false,
+  },
+  tileGrid: {
+    gap: 8,
+  },
+  tileRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs,
+    gap: 8,
+  },
+  tileSpacer: {
+    flex: 1,
   },
   customRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: Spacing.sm,
-  },
-  customInputWrap: {
-    flex: 1,
-  },
-  addBtnWrap: {
-    paddingBottom: 2,
-  },
-  customTag: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.softMint,
-    borderWidth: 1,
-    borderColor: Colors.mintAccent,
-    borderRadius: Radii.pill,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
+    gap: 8,
+    marginTop: 4,
   },
-  practiceGroup: {
-    borderRadius: Radii.card,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.white,
-    overflow: 'hidden',
-  },
-  practiceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm + 2,
-    minHeight: 56,
-  },
-  practiceRowBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
-  },
-  practiceQuestion: {
+  customInput: {
     flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1.4,
+    borderColor: 'rgba(20, 35, 30, 0.14)',
+    backgroundColor: BrandPalette.white,
+    paddingHorizontal: 14,
+    fontFamily: FontFamily.regular,
+    fontSize: 14,
+    color: BrandPalette.primaryText,
   },
-  binaryToggleGroup: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  binaryPill: {
-    minWidth: 50,
-    minHeight: 36,
-    paddingHorizontal: Spacing.sm,
-    borderRadius: Radii.pill,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surfaceSubtle,
+  addCustomBtn: {
+    width: DimensionsToken.minTouchTarget,
+    height: DimensionsToken.minTouchTarget,
+    borderRadius: 14,
+    backgroundColor: BrandPalette.emerald,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  binaryPillSelected: {
-    backgroundColor: Colors.emerald,
-    borderColor: Colors.emerald,
+  customChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  customChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: '#EDF6F1',
+  },
+  customChipText: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    color: BrandPalette.emerald,
+  },
+  practicesList: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(20, 35, 30, 0.08)',
+    backgroundColor: BrandPalette.white,
+    paddingHorizontal: 12,
+  },
+  practiceRow: {
+    paddingVertical: 12,
+    gap: 10,
+  },
+  practiceDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(20, 35, 30, 0.10)',
+  },
+  practiceHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  practiceQuestion: {
+    flex: 1,
+    fontFamily: FontFamily.medium,
+    fontSize: 14,
+    lineHeight: 20,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  errorText: {
+    flex: 1,
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    color: Colors.error,
+  },
+  completionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: '#EDF6F1',
+  },
+  completionText: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 13,
+    color: BrandPalette.emerald,
+  },
+  ctaWrap: {
+    paddingTop: Spacing.lg,
+    width: '100%',
+  },
+  pressedSoft: {
+    opacity: 0.76,
   },
 });

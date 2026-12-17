@@ -143,23 +143,53 @@ export function isValidDocumentMagicBytes(
     return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   }
   if (expectedMime === 'image/png') {
-    return (
+    const hasPrefix =
       bytes[0] === 0x89 &&
       bytes[1] === 0x50 &&
       bytes[2] === 0x4e &&
-      bytes[3] === 0x47
-    );
+      bytes[3] === 0x47;
+    if (!hasPrefix) return false;
+    if (bytes.length >= 8) {
+      return (
+        bytes[4] === 0x0d &&
+        bytes[5] === 0x0a &&
+        bytes[6] === 0x1a &&
+        bytes[7] === 0x0a
+      );
+    }
+    return true;
   }
   if (expectedMime === 'application/pdf') {
-    return (
+    const hasPrefix =
       bytes[0] === 0x25 &&
       bytes[1] === 0x50 &&
       bytes[2] === 0x44 &&
-      bytes[3] === 0x46
-    );
+      bytes[3] === 0x46;
+    if (!hasPrefix) return false;
+    if (bytes.length >= 5) {
+      return bytes[4] === 0x2d; // '-' in %PDF-
+    }
+    return true;
   }
   return false;
 }
+
+export function detectImageMimeFromMagicBytes(
+  bytes: Uint8Array
+): 'image/jpeg' | 'image/png' | null {
+  if (isValidDocumentMagicBytes(bytes, 'image/jpeg')) return 'image/jpeg';
+  if (isValidDocumentMagicBytes(bytes, 'image/png')) return 'image/png';
+  return null;
+}
+
+export function detectDocumentMimeFromMagicBytes(
+  bytes: Uint8Array
+): 'image/jpeg' | 'image/png' | 'application/pdf' | null {
+  if (isValidDocumentMagicBytes(bytes, 'application/pdf')) return 'application/pdf';
+  return detectImageMimeFromMagicBytes(bytes);
+}
+
+const EFFECTIVE_MAX_DOCUMENT_BYTES = Math.min(MAX_DOCUMENT_SIZE_BYTES, 10_000_000);
 
 export function validateDocumentCandidate(params: {
   name: string;
@@ -170,13 +200,27 @@ export function validateDocumentCandidate(params: {
   const ext = getExtensionFromName(params.name);
   const inferredMime = inferMimeFromExtension(ext);
   const rawMime = params.mimeType?.toLowerCase().trim() || '';
-  const resolvedMime =
-    (ALLOWED_DOCUMENT_MIMES as readonly string[]).includes(rawMime)
-      ? rawMime
-      : inferredMime;
+  const isGenericMime =
+    rawMime === '' || rawMime === 'application/octet-stream';
+
+  let resolvedMime: string | null = (
+    ALLOWED_DOCUMENT_MIMES as readonly string[]
+  ).includes(rawMime)
+    ? rawMime
+    : inferredMime;
 
   const hasAllowedExt =
     ext === '' || (ALLOWED_DOCUMENT_EXTENSIONS as readonly string[]).includes(ext);
+
+  if (
+    !resolvedMime &&
+    hasAllowedExt &&
+    isGenericMime &&
+    params.headerBytes &&
+    params.headerBytes.length >= 4
+  ) {
+    resolvedMime = detectDocumentMimeFromMagicBytes(params.headerBytes);
+  }
 
   if (!resolvedMime || !hasAllowedExt) {
     return { valid: false, errorCode: 'unsupported_type' };
@@ -186,12 +230,20 @@ export function validateDocumentCandidate(params: {
     return { valid: false, errorCode: 'empty_file' };
   }
 
-  if (params.sizeBytes > MAX_DOCUMENT_SIZE_BYTES) {
+  if (params.sizeBytes > EFFECTIVE_MAX_DOCUMENT_BYTES) {
     return { valid: false, errorCode: 'too_large' };
   }
 
-  if (params.headerBytes && !isValidDocumentMagicBytes(params.headerBytes, resolvedMime)) {
-    return { valid: false, errorCode: 'corrupted_file' };
+  if (params.headerBytes && params.headerBytes.length >= 4) {
+    if (!isValidDocumentMagicBytes(params.headerBytes, resolvedMime)) {
+      // Android ImagePicker/DocumentPicker may return a PNG with a .jpg fallback name or vice versa
+      const detectedMime = detectDocumentMimeFromMagicBytes(params.headerBytes);
+      if (detectedMime) {
+        resolvedMime = detectedMime;
+      } else {
+        return { valid: false, errorCode: 'corrupted_file' };
+      }
+    }
   }
 
   return { valid: true, normalizedMime: resolvedMime };

@@ -1,9 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 import type { StoredDocumentMeta } from '../types/registration';
 import {
+  awaitSafely,
+  classifyDocumentImportError,
+  detectUriScheme,
+  type DocumentImportFsAdapter,
+  importDocumentFile,
+} from '../utils/documentImport';
+import {
   type DocumentValidationResult,
-  getExtensionFromName,
   validateDocumentCandidate,
 } from '../utils/registrationValidation';
 import type { DocumentRepository, SaveDocumentInput } from './DocumentRepository';
@@ -42,29 +49,105 @@ export class LocalDocumentRepository implements DocumentRepository {
     return dir;
   }
 
-  private async readHeaderBytes(sourceFile: File): Promise<Uint8Array | null> {
-    try {
-      const handle = sourceFile.open();
-      try {
-        return handle.readBytes(8);
-      } finally {
-        handle.close();
-      }
-    } catch {
-      return null;
-    }
+  private createFsAdapter(): DocumentImportFsAdapter {
+    return {
+      ensureDir: async (dirUri: string) => {
+        const dir = new Directory(dirUri);
+        if (!dir.exists) {
+          await awaitSafely(
+            dir.create({ intermediates: true, idempotent: true }) as unknown as void
+          );
+        }
+      },
+      getFileInfo: async (uri: string) => {
+        const scheme = detectUriScheme(uri);
+        if (scheme === 'file') {
+          const f = new File(uri);
+          if (f.exists) {
+            return { exists: true, sizeBytes: f.size ?? null };
+          }
+        }
+        const info = await LegacyFileSystem.getInfoAsync(uri);
+        return {
+          exists: info.exists,
+          sizeBytes:
+            'size' in info && typeof info.size === 'number' ? info.size : null,
+        };
+      },
+      readBytes: async (uri: string, maxBytes?: number) => {
+        const f = new File(uri);
+        if (typeof maxBytes === 'number') {
+          const handle = f.open();
+          try {
+            return await awaitSafely(
+              handle.readBytes(maxBytes) as unknown as Uint8Array
+            );
+          } finally {
+            handle.close();
+          }
+        }
+        return await awaitSafely(f.bytes());
+      },
+      copyFileUri: async (sourceFileUri: string, targetFileUri: string) => {
+        // NEVER invoke File.copy on content:// URIs; only file:// URIs reach here.
+        const sourceFile = new File(sourceFileUri);
+        const targetFile = new File(targetFileUri);
+        await awaitSafely(sourceFile.copy(targetFile) as unknown as void);
+      },
+      copyContentUri: async (contentUri: string, targetFileUri: string) => {
+        await LegacyFileSystem.copyAsync({
+          from: contentUri,
+          to: targetFileUri,
+        });
+      },
+      fetchBytes: async (uri: string) => {
+        const res = await fetch(uri);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const buf = await res.arrayBuffer();
+        return new Uint8Array(buf);
+      },
+      writeBytes: async (targetFileUri: string, bytes: Uint8Array) => {
+        const targetFile = new File(targetFileUri);
+        targetFile.create({ intermediates: true, overwrite: true });
+        targetFile.write(bytes);
+      },
+      deleteFile: async (targetFileUri: string) => {
+        const targetFile = new File(targetFileUri);
+        if (targetFile.exists) {
+          await awaitSafely(targetFile.delete() as unknown as void);
+        }
+      },
+    };
   }
 
   public async validateDocument(
     input: Omit<SaveDocumentInput, 'profileId' | 'businessId' | 'category'>
   ): Promise<DocumentValidationResult> {
-    const sourceFile = new File(input.sourceUri);
-    if (!sourceFile.exists) {
-      return { valid: false, errorCode: 'empty_file' };
-    }
+    const fs = this.createFsAdapter();
+    let sizeBytes = input.sizeBytes ?? 0;
+    let headerBytes: Uint8Array | null = null;
 
-    const sizeBytes = input.sizeBytes ?? sourceFile.size ?? 0;
-    const headerBytes = await this.readHeaderBytes(sourceFile);
+    try {
+      const info = await fs.getFileInfo(input.sourceUri);
+      if (info.exists && typeof info.sizeBytes === 'number' && info.sizeBytes > 0) {
+        sizeBytes = input.sizeBytes ?? info.sizeBytes;
+      }
+      headerBytes = await fs.readBytes(input.sourceUri, 16);
+    } catch (err) {
+      if (fs.fetchBytes) {
+        try {
+          const bytes = await fs.fetchBytes(input.sourceUri);
+          sizeBytes = input.sizeBytes ?? bytes.byteLength;
+          headerBytes = bytes.slice(0, 16);
+        } catch (fetchErr) {
+          throw new Error(classifyDocumentImportError(fetchErr, 'file_read_failed'));
+        }
+      } else {
+        throw new Error(classifyDocumentImportError(err, 'file_read_failed'));
+      }
+    }
 
     return validateDocumentCandidate({
       name: input.displayName,
@@ -75,22 +158,21 @@ export class LocalDocumentRepository implements DocumentRepository {
   }
 
   public async saveDocument(input: SaveDocumentInput): Promise<StoredDocumentMeta> {
-    const validation = await this.validateDocument(input);
-    if (!validation.valid || !validation.normalizedMime) {
-      throw new Error(validation.errorCode ?? 'unsupported_type');
-    }
-
-    const sourceFile = new File(input.sourceUri);
-    const sizeBytes = input.sizeBytes ?? sourceFile.size ?? 0;
-    const ext =
-      getExtensionFromName(input.displayName) ||
-      (validation.normalizedMime === 'application/pdf' ? 'pdf' : 'jpg');
-
     const id = generateDocId();
     const targetDir = this.getProfileDocsDir(input.profileId);
-    const targetFile = new File(targetDir, `${id}.${ext}`);
+    const fs = this.createFsAdapter();
 
-    sourceFile.copy(targetFile);
+    const imported = await importDocumentFile(
+      {
+        sourceUri: input.sourceUri,
+        displayName: input.displayName,
+        mimeType: input.mimeType,
+        reportedSizeBytes: input.sizeBytes,
+        targetDirUri: targetDir.uri,
+        targetFileNameWithoutExt: id,
+      },
+      fs
+    );
 
     const now = new Date().toISOString();
     const meta: StoredDocumentMeta = {
@@ -99,9 +181,9 @@ export class LocalDocumentRepository implements DocumentRepository {
       businessId: input.businessId,
       category: input.category,
       displayName: input.displayName,
-      fileUri: targetFile.uri,
-      mimeType: validation.normalizedMime,
-      sizeBytes,
+      fileUri: imported.targetUri,
+      mimeType: imported.normalizedMime,
+      sizeBytes: imported.sizeBytes,
       createdAt: now,
       updatedAt: now,
       verificationStatus: 'SAVED_LOCALLY',

@@ -300,7 +300,10 @@ export function DatePickerField({
                 <AppButton
                   label={confirmLabel}
                   onPress={() => {
-                    onChange(formatDdMmYyyy(safeDay, monthIndex, tempYear));
+                    const nextValue = formatDdMmYyyy(safeDay, monthIndex, tempYear);
+                    if (nextValue !== value) {
+                      onChange(nextValue);
+                    }
                     setOpen(false);
                   }}
                 />

@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { OTPInput } from "@/components/forms/OTPInput";
 import {
   T,
   css as s,
@@ -254,24 +255,15 @@ function Panel(p: Props) {
                     <T>+91 {p.phone}</T>
                     <Link label={c.change} press={p.changeNumber} />
                   </View>
-                  <TextInput
-                    {...input("code")}
-                    accessibilityLabel={c.code}
-                    keyboardType="number-pad"
-                    autoComplete="one-time-code"
+                  <OTPInput
                     value={otp}
-                    onChangeText={(v) => {
+                    onChange={(v) => {
                       update(digits(v).slice(0, 6));
                       set("");
                     }}
-                    style={[
-                      ...input("code").style,
-                      { fontSize: 23, textAlign: "center", letterSpacing: 6 },
-                    ]}
-                    placeholder="••••••"
-                    onSubmitEditing={() => act()}
+                    disabled={busy}
+                    error={tried && errors.code ? c[errors.code] : undefined}
                   />
-                  {error("code")}
                   {p.demoCode && (
                     <T style={s.note}>
                       {c.sample} · {p.demoCode}

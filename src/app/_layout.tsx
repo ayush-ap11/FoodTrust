@@ -6,12 +6,15 @@ import {
   useFonts,
 } from '@expo-google-fonts/poppins';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Colors } from '@/constants/tokens';
+import { BrandPalette, Colors } from '@/constants/tokens';
 import { FoodTrustProvider } from '@/hooks/useFoodTrust';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -20,6 +23,12 @@ export default function RootLayout() {
     Poppins_600SemiBold,
     Poppins_700Bold,
   });
+
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontError, fontsLoaded]);
 
   if (fontError) {
     throw fontError;
@@ -32,10 +41,10 @@ export default function RootLayout() {
           flex: 1,
           justifyContent: 'center',
           alignItems: 'center',
-          backgroundColor: Colors.white,
+          backgroundColor: BrandPalette.deepForest,
         }}
       >
-        <ActivityIndicator size="large" color={Colors.forestGreen} />
+        <ActivityIndicator size="large" color={BrandPalette.freshGreen} />
       </View>
     );
   }

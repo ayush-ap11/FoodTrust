@@ -93,3 +93,108 @@ export function formatIstDateTime(utcIso: string): {
     combined: `${dateText} · ${timeText}`,
   };
 }
+
+export const DEFAULT_BUSINESS_DISTANCE_THRESHOLD_METERS = 500;
+
+export function isValidGpsCoordinatePair(
+  latitude: number | null | undefined,
+  longitude: number | null | undefined
+): boolean {
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude)
+  ) {
+    return false;
+  }
+  if (latitude === 0 && longitude === 0) return false;
+  return latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+}
+
+/**
+ * Computes approximate great-circle distance in metres using the Haversine formula.
+ */
+export function computeHaversineDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
+export interface BusinessLocationContext {
+  distanceMeters: number | null;
+  withinConfiguredRange: boolean | null;
+  isMobileVendor: boolean;
+  thresholdMeters: number;
+  note: 'fixed_within_range' | 'fixed_outside_range' | 'mobile_vendor_exempt' | 'unavailable';
+}
+
+/**
+ * Contextual distance comparison between business coordinates and photo capture coordinates.
+ * Never rejects photographs or deducts rating points.
+ */
+export function evaluateBusinessLocationContext(params: {
+  captureLatitude: number | null | undefined;
+  captureLongitude: number | null | undefined;
+  businessLatitude?: number | null | undefined;
+  businessLongitude?: number | null | undefined;
+  establishmentType?: string | null | undefined;
+  thresholdMeters?: number;
+}): BusinessLocationContext {
+  const thresholdMeters =
+    params.thresholdMeters ?? DEFAULT_BUSINESS_DISTANCE_THRESHOLD_METERS;
+  const isMobileVendor =
+    params.establishmentType === 'mobile_cart' ||
+    params.establishmentType === 'food_truck' ||
+    params.establishmentType === 'temporary_stall';
+
+  if (
+    !isValidGpsCoordinatePair(params.captureLatitude, params.captureLongitude) ||
+    !isValidGpsCoordinatePair(params.businessLatitude, params.businessLongitude)
+  ) {
+    return {
+      distanceMeters: null,
+      withinConfiguredRange: null,
+      isMobileVendor,
+      thresholdMeters,
+      note: 'unavailable',
+    };
+  }
+
+  const distanceMeters = computeHaversineDistanceMeters(
+    params.businessLatitude as number,
+    params.businessLongitude as number,
+    params.captureLatitude as number,
+    params.captureLongitude as number
+  );
+
+  if (isMobileVendor) {
+    return {
+      distanceMeters,
+      withinConfiguredRange: null,
+      isMobileVendor: true,
+      thresholdMeters,
+      note: 'mobile_vendor_exempt',
+    };
+  }
+
+  const within = distanceMeters <= thresholdMeters;
+  return {
+    distanceMeters,
+    withinConfiguredRange: within,
+    isMobileVendor: false,
+    thresholdMeters,
+    note: within ? 'fixed_within_range' : 'fixed_outside_range',
+  };
+}

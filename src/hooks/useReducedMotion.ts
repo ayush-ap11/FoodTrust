@@ -24,3 +24,32 @@ export function useReducedMotion(): boolean {
 
   return reduced;
 }
+
+export function useReduceTransparency(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceTransparencyEnabled?.()
+      ?.then((enabled) => {
+        if (mounted) setReduced(Boolean(enabled));
+      })
+      .catch(() => {});
+
+    const sub = AccessibilityInfo.addEventListener?.(
+      'reduceTransparencyChanged' as Parameters<typeof AccessibilityInfo.addEventListener>[0],
+      (enabled) => {
+        if (mounted && typeof enabled === 'boolean') {
+          setReduced(enabled);
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  return reduced;
+}

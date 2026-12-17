@@ -135,3 +135,67 @@ export function formatOperatingHours(
   }
   return `${formatTime12Hour(hours.openTime)} – ${formatTime12Hour(hours.closeTime)}`;
 }
+
+/**
+ * Normalizes Devanagari numerals (०-९) to ASCII digits (0-9) for numeric inputs.
+ */
+export function normalizeDevanagariDigits(raw: string): string {
+  return raw
+    .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+    .replace(/\D/g, '');
+}
+
+/**
+ * Builds a concise human-readable schedule summary from saved workingDays and operatingHours.
+ */
+export function formatScheduleSummary(params: {
+  workingDays: DayOfWeek[];
+  hours: OperatingHours;
+  dayLabels: Record<DayOfWeek, string>;
+  allDaysLabel: string;
+  monFriLabel: string;
+  monSatLabel: string;
+  open24Label: string;
+  byDayLabel: string;
+  nextDayLabel: string;
+  noDaysLabel: string;
+}): string {
+  const {
+    workingDays,
+    hours,
+    dayLabels,
+    allDaysLabel,
+    monFriLabel,
+    monSatLabel,
+    open24Label,
+    byDayLabel,
+    nextDayLabel,
+    noDaysLabel,
+  } = params;
+
+  if (workingDays.length === 0) return noDaysLabel;
+
+  const preset = detectWorkingDaysPreset(workingDays);
+  const daysSummary =
+    preset === 'all_days'
+      ? allDaysLabel
+      : preset === 'mon_fri'
+        ? monFriLabel
+        : preset === 'mon_sat'
+          ? monSatLabel
+          : DAYS_OF_WEEK.filter((d) => workingDays.includes(d))
+              .map((d) => dayLabels[d])
+              .join(', ');
+
+  if (hours.scheduleMode === 'open_24_hours' || hours.is24Hours) {
+    return `${daysSummary} • ${open24Label}`;
+  }
+  if (hours.scheduleMode === 'different_by_day') {
+    return `${daysSummary} • ${byDayLabel}`;
+  }
+  const timePart = `${formatTime12Hour(hours.openTime)} – ${formatTime12Hour(hours.closeTime)}`;
+  const overnight = isOvernightPair(hours.openTime, hours.closeTime);
+  return overnight
+    ? `${daysSummary} • ${timePart}, ${nextDayLabel}`
+    : `${daysSummary} • ${timePart}`;
+}

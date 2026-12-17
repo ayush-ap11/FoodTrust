@@ -9,7 +9,17 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-
 import { Colors, Radii, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { documentRepository } from '@/storage/LocalDocumentRepository';
+import {
+  enqueueAndFlushDocumentUpload,
+  getActiveSupabaseSessionUid,
+  retireCloudDocument,
+} from '@/lib/supabase';
 import type { DocumentCategory, StoredDocumentMeta } from '@/types/registration';
+import {
+  classifyDocumentImportError,
+  detectUriScheme,
+  logDocumentImportStage,
+} from '@/utils/documentImport';
 import { formatFileSize } from '@/utils/registrationValidation';
 import { AppText } from '../ui/AppText';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
@@ -95,23 +105,28 @@ export function DocumentUploadField({
         ? await documentRepository.replaceDocument(documentId, payload)
         : await documentRepository.saveDocument(payload);
 
+      if (documentId) {
+        void getActiveSupabaseSessionUid()
+          .then((uid) => (uid ? retireCloudDocument(uid, profileId, documentId) : undefined))
+          .catch(() => {});
+      }
+      void enqueueAndFlushDocumentUpload(saved).catch(() => {});
+
       setDocMeta(saved);
       setFileMissing(false);
       onChangeDocumentId(saved.id);
       await refreshDocuments();
     } catch (err) {
-      const code = err instanceof Error ? err.message : '';
+      const code = classifyDocumentImportError(err, 'file_copy_failed');
+      logDocumentImportStage({
+        stage: 'ui_process_failed',
+        uriScheme: detectUriScheme(params.uri),
+        mimeType: params.mimeType ?? null,
+        sizeBytes: params.size ?? null,
+        errorCode: code,
+      });
       const errorsMap = t.registration.documents.errors;
-      if (
-        code === 'unsupported_type' ||
-        code === 'empty_file' ||
-        code === 'too_large' ||
-        code === 'corrupted_file'
-      ) {
-        setError(errorsMap[code]);
-      } else {
-        setError(errorsMap.storage_failed);
-      }
+      setError(errorsMap[code] ?? errorsMap.storage_failed);
     } finally {
       busyLock.current = false;
       setBusy(false);
@@ -122,6 +137,9 @@ export function DocumentUploadField({
     if (busyLock.current) return;
     setError(null);
     try {
+      if (Platform.OS === 'android') {
+        await new Promise((r) => setTimeout(r, 150));
+      }
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
         setError(t.registration.documents.permissionDenied);
@@ -138,11 +156,14 @@ export function DocumentUploadField({
       await processCandidate({
         uri: asset.uri,
         name,
-        mimeType: asset.mimeType ?? 'image/jpeg',
+        mimeType: asset.mimeType,
         size: asset.fileSize,
       });
-    } catch {
-      setError(t.registration.documents.errors.storage_failed);
+    } catch (err) {
+      const code = classifyDocumentImportError(err, 'file_read_failed');
+      logDocumentImportStage({ stage: 'gallery_pick_failed', errorCode: code });
+      const errorsMap = t.registration.documents.errors;
+      setError(errorsMap[code] ?? errorsMap.file_read_failed);
     }
   }
 
@@ -150,6 +171,9 @@ export function DocumentUploadField({
     if (busyLock.current) return;
     setError(null);
     try {
+      if (Platform.OS === 'android') {
+        await new Promise((r) => setTimeout(r, 150));
+      }
       const result = await DocumentPicker.getDocumentAsync({
         type: ['image/jpeg', 'image/png', 'application/pdf'],
         copyToCacheDirectory: true,
@@ -163,8 +187,11 @@ export function DocumentUploadField({
         mimeType: asset.mimeType,
         size: asset.size,
       });
-    } catch {
-      setError(t.registration.documents.errors.storage_failed);
+    } catch (err) {
+      const code = classifyDocumentImportError(err, 'file_read_failed');
+      logDocumentImportStage({ stage: 'file_pick_failed', errorCode: code });
+      const errorsMap = t.registration.documents.errors;
+      setError(errorsMap[code] ?? errorsMap.file_read_failed);
     }
   }
 
@@ -195,6 +222,9 @@ export function DocumentUploadField({
     setBusy(true);
     try {
       await documentRepository.deleteDocument(documentId);
+      void getActiveSupabaseSessionUid()
+        .then((uid) => (uid ? retireCloudDocument(uid, profileId, documentId) : undefined))
+        .catch(() => {});
       setDocMeta(null);
       setFileMissing(false);
       onChangeDocumentId(null);

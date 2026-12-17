@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { awaitSafely } from '../utils/documentImport';
 import type {
   PhotoCategoryId,
   PhotoEvidence,
@@ -66,11 +67,11 @@ export class LocalPhotoEvidenceRepository implements PhotoEvidenceRepository {
     const targetMain = new File(targetDir, `ev_${uuid}.jpg`);
     const targetThumb = new File(targetDir, `thumb_${uuid}.jpg`);
 
-    sourceMain.copy(targetMain);
+    await awaitSafely(sourceMain.copy(targetMain) as unknown as void);
     if (sourceThumb.exists) {
-      sourceThumb.copy(targetThumb);
+      await awaitSafely(sourceThumb.copy(targetThumb) as unknown as void);
     } else {
-      sourceMain.copy(targetThumb);
+      await awaitSafely(sourceMain.copy(targetThumb) as unknown as void);
     }
 
     if (!targetMain.exists || (targetMain.size ?? 0) <= 0) {

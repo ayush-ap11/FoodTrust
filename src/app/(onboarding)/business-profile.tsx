@@ -1,28 +1,81 @@
-import { router, useFocusEffect } from 'expo-router';
-import { Copy, Info, Moon } from 'lucide-react-native';
-import React, { useCallback, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { BlurTargetView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import {
+  Bike,
+  CircleAlert,
+  Clock,
+  Copy,
+  MapPin,
+  Moon,
+  Pencil,
+  Repeat,
+  ShoppingBag,
+  Smartphone,
+  Store,
+  Utensils,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react-native';
+import React, {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthTopBar } from '@/components/auth/AuthTopBar';
 import { Time12Picker } from '@/components/forms/Time12Picker';
+import { GlassPanel } from '@/components/glass/GlassPanel';
+import { PremiumActionButton } from '@/components/glass/PremiumActionButton';
+import { BusinessStoreIllustration } from '@/components/illustrations/BusinessStoreIllustration';
+import {
+  AnimatedCheckmark,
+  AnimatedEntrance,
+} from '@/components/motion/MotionPrimitives';
+import { LanguagePickerModal } from '@/components/navigation/LanguagePickerModal';
+import { CustomerVolumeInput } from '@/components/onboarding/CustomerVolumeInput';
+import { EstablishmentTypeSheet } from '@/components/onboarding/EstablishmentTypeSheet';
+import { EstablishmentYearPicker } from '@/components/onboarding/EstablishmentYearPicker';
+import { NumericStepper } from '@/components/onboarding/NumericStepper';
+import { OnboardingProgressBar } from '@/components/onboarding/OnboardingProgressBar';
+import { WorkingDaysSelector } from '@/components/onboarding/WorkingDaysSelector';
 import { AnimatedSegmentedControl } from '@/components/ui/AnimatedSegmentedControl';
-import { AppInput } from '@/components/ui/AppInput';
-import { AppText } from '@/components/ui/AppText';
-import { BottomActionBar } from '@/components/ui/BottomActionBar';
-import { GlassCard } from '@/components/ui/GlassCard';
-import { MultiSelectChip } from '@/components/ui/MultiSelectChip';
-import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { ScreenHeader } from '@/components/ui/ScreenHeader';
-import { SelectionCard } from '@/components/ui/SelectionCard';
-import { Choices } from '@/features/foodtrustUI/ui';
 import {
   DAYS_OF_WEEK,
-  ESTABLISHMENT_TYPES,
   PREP_LOCATIONS,
   SERVICE_TYPES,
 } from '@/constants/foodOptions';
-import { Colors, DimensionsToken, Radii, Spacing } from '@/constants/tokens';
+import {
+  BrandPalette,
+  Colors,
+  DimensionsToken,
+  FontFamily,
+  RefinedTypography,
+  Spacing,
+} from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
-import { formatMessage } from '@/i18n';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { formatMessage, SUPPORTED_LANGUAGES } from '@/i18n';
 import type {
+  BusinessProfile,
   DailySchedule,
   DayOfWeek,
   PrepLocation,
@@ -32,53 +85,144 @@ import type {
 } from '@/types/profile';
 import {
   copyHoursToOtherSelectedDays,
-  detectWorkingDaysPreset,
+  formatScheduleSummary,
+  formatTime12Hour,
   getWorkingDaysForPreset,
   isOvernightPair,
 } from '@/utils/timeFormat';
 import {
-  type BusinessFieldErrorKey,
+  isValidBusinessName,
+  isValidEstablishmentYear,
+  isValidNonNegativeInt,
   validateBusinessProfile,
 } from '@/utils/validation';
 
 type DayStatusValue = 'open' | 'closed' | 'hours24';
 
+function getPrepLocationIcon(loc: PrepLocation, active: boolean) {
+  const color = active ? BrandPalette.white : BrandPalette.emerald;
+  switch (loc) {
+    case 'at_shop':
+      return <Store size={17} color={color} strokeWidth={2.1} />;
+    case 'another_location':
+      return <MapPin size={17} color={color} strokeWidth={2.1} />;
+    case 'both':
+      return <Repeat size={17} color={color} strokeWidth={2.1} />;
+  }
+}
+
+function getServiceIcon(service: ServiceType, active: boolean) {
+  const color = active ? BrandPalette.white : BrandPalette.emerald;
+  switch (service) {
+    case 'dine_in':
+      return <Utensils size={16} color={color} strokeWidth={2.1} />;
+    case 'takeaway':
+      return <ShoppingBag size={16} color={color} strokeWidth={2.1} />;
+    case 'home_delivery':
+      return <Bike size={16} color={color} strokeWidth={2.1} />;
+    case 'online_orders':
+      return <Smartphone size={16} color={color} strokeWidth={2.1} />;
+    case 'catering':
+      return <UtensilsCrossed size={16} color={color} strokeWidth={2.1} />;
+  }
+}
+
 export default function BusinessProfileScreen() {
-  const { t, draft, updateDraftProfile, setDraftStep } = useFoodTrust();
-  const [submitted, setSubmitted] = useState(false);
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const {
+    t,
+    language,
+    draft,
+    updateDraftProfile,
+    setDraftStep,
+    setBusinessSubview,
+  } = useFoodTrust();
+
+  const reducedMotion = useReducedMotion();
+  const { width, height, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+
+  const [subview, setSubview] = useState<'details' | 'schedule'>(
+    draft?.businessSubview ?? 'details'
+  );
+  const [error, setError] = useState('');
+  const [nameFocused, setNameFocused] = useState(false);
+  const [langModalVisible, setLangModalVisible] = useState(false);
+  const [editingDay, setEditingDay] = useState<DayOfWeek | null>(null);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const blurTargetRef = useRef<ComponentRef<typeof View>>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const submittingRef = useRef(false);
 
   const business = draft?.profile.business;
+  const savedSubview = draft?.businessSubview;
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const handleBack = useCallback(() => {
+    if (submittingRef.current) return;
+    setError('');
+    if (subview === 'schedule') {
+      setSubview('details');
+      setBusinessSubview('details');
+      scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(onboarding)/owner-profile');
+    }
+  }, [reducedMotion, setBusinessSubview, subview]);
 
   useFocusEffect(
     useCallback(() => {
+      setIsScreenFocused(true);
       setDraftStep('business-profile');
+      if (savedSubview) {
+        setSubview(savedSubview);
+      }
+
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.back();
+        handleBack();
         return true;
       });
-      return () => sub.remove();
-    }, [setDraftStep])
+      return () => {
+        setIsScreenFocused(false);
+        sub.remove();
+      };
+    }, [handleBack, savedSubview, setDraftStep])
   );
 
   if (!business) return null;
 
-  const errors = submitted ? validateBusinessProfile(business) : {};
-  const activePreset = detectWorkingDaysPreset(business.workingDays);
-  const scheduleMode = business.operatingHours.scheduleMode;
-  const sameOvernight =
-    scheduleMode === 'same_every_day' &&
-    isOvernightPair(business.operatingHours.openTime, business.operatingHours.closeTime);
+  const patchBusiness = (updater: (prev: BusinessProfile) => BusinessProfile) => {
+    if (error) setError('');
+    updateDraftProfile(
+      (prev) => ({
+        ...prev,
+        business: updater(prev.business),
+      }),
+      'business-profile'
+    );
+  };
 
-  function getError(key: BusinessFieldErrorKey): string | null {
-    if (!errors[key]) return null;
-    return t.businessProfile.errors[key];
-  }
-
-  function applyPreset(preset: WorkingDaysPreset) {
-    if (preset === 'custom') return;
+  const applyPreset = (preset: Exclude<WorkingDaysPreset, 'custom'>) => {
     const nextDays = getWorkingDaysForPreset(preset);
-    updateDraftProfile((prev) => {
-      const nextSchedules = { ...prev.business.operatingHours.dailySchedules };
+    patchBusiness((prev) => {
+      const nextSchedules = { ...prev.operatingHours.dailySchedules };
       for (const day of DAYS_OF_WEEK) {
         nextSchedules[day] = {
           ...nextSchedules[day],
@@ -87,27 +231,24 @@ export default function BusinessProfileScreen() {
       }
       return {
         ...prev,
-        business: {
-          ...prev.business,
-          workingDays: nextDays,
-          needsScheduleConfirmation: false,
-          operatingHours: {
-            ...prev.business.operatingHours,
-            dailySchedules: nextSchedules,
-          },
+        workingDays: nextDays,
+        needsScheduleConfirmation: false,
+        operatingHours: {
+          ...prev.operatingHours,
+          dailySchedules: nextSchedules,
         },
       };
-    }, 'business-profile');
-  }
+    });
+  };
 
-  function toggleDay(day: DayOfWeek) {
-    updateDraftProfile((prev) => {
-      const exists = prev.business.workingDays.includes(day);
+  const toggleDay = (day: DayOfWeek) => {
+    patchBusiness((prev) => {
+      const exists = prev.workingDays.includes(day);
       const nextDays = exists
-        ? prev.business.workingDays.filter((d) => d !== day)
-        : [...prev.business.workingDays, day];
+        ? prev.workingDays.filter((d) => d !== day)
+        : [...prev.workingDays, day];
 
-      const nextSchedules = { ...prev.business.operatingHours.dailySchedules };
+      const nextSchedules = { ...prev.operatingHours.dailySchedules };
       nextSchedules[day] = {
         ...nextSchedules[day],
         isOpen: !exists,
@@ -115,83 +256,149 @@ export default function BusinessProfileScreen() {
 
       return {
         ...prev,
-        business: {
-          ...prev.business,
-          workingDays: nextDays,
-          needsScheduleConfirmation: false,
-          operatingHours: {
-            ...prev.business.operatingHours,
-            dailySchedules: nextSchedules,
-          },
-        },
-      };
-    }, 'business-profile');
-  }
-
-  function setScheduleMode(mode: ScheduleMode) {
-    updateDraftProfile((prev) => ({
-      ...prev,
-      business: {
-        ...prev.business,
+        workingDays: nextDays,
         needsScheduleConfirmation: false,
         operatingHours: {
-          ...prev.business.operatingHours,
-          scheduleMode: mode,
-          is24Hours: mode === 'open_24_hours',
+          ...prev.operatingHours,
+          dailySchedules: nextSchedules,
         },
-      },
-    }), 'business-profile');
-  }
+      };
+    });
+  };
 
-  function updateDaySchedule(day: DayOfWeek, updater: (prev: DailySchedule) => DailySchedule) {
-    updateDraftProfile((prev) => {
-      const nextDay = updater(prev.business.operatingHours.dailySchedules[day]);
+  const setScheduleMode = (mode: ScheduleMode) => {
+    patchBusiness((prev) => ({
+      ...prev,
+      needsScheduleConfirmation: false,
+      operatingHours: {
+        ...prev.operatingHours,
+        scheduleMode: mode,
+        is24Hours: mode === 'open_24_hours',
+      },
+    }));
+  };
+
+  const updateDaySchedule = (
+    day: DayOfWeek,
+    updater: (prev: DailySchedule) => DailySchedule
+  ) => {
+    patchBusiness((prev) => {
+      const nextDay = updater(prev.operatingHours.dailySchedules[day]);
       const nextSchedules = {
-        ...prev.business.operatingHours.dailySchedules,
+        ...prev.operatingHours.dailySchedules,
         [day]: nextDay,
       };
       const nextWorkingDays = nextDay.isOpen
-        ? Array.from(new Set([...prev.business.workingDays, day]))
-        : prev.business.workingDays.filter((d) => d !== day);
+        ? Array.from(new Set([...prev.workingDays, day]))
+        : prev.workingDays.filter((d) => d !== day);
 
       return {
         ...prev,
-        business: {
-          ...prev.business,
-          workingDays: nextWorkingDays,
-          needsScheduleConfirmation: false,
-          operatingHours: {
-            ...prev.business.operatingHours,
-            dailySchedules: nextSchedules,
-          },
+        workingDays: nextWorkingDays,
+        needsScheduleConfirmation: false,
+        operatingHours: {
+          ...prev.operatingHours,
+          dailySchedules: nextSchedules,
         },
       };
-    }, 'business-profile');
-  }
+    });
+  };
 
-  function toggleService(service: ServiceType) {
-    updateDraftProfile((prev) => {
-      const exists = prev.business.serviceTypes.includes(service);
+  const toggleService = (service: ServiceType) => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    patchBusiness((prev) => {
+      const exists = prev.serviceTypes.includes(service);
       const nextServices = exists
-        ? prev.business.serviceTypes.filter((s) => s !== service)
-        : [...prev.business.serviceTypes, service];
-      return {
-        ...prev,
-        business: { ...prev.business, serviceTypes: nextServices },
-      };
-    }, 'business-profile');
-  }
+        ? prev.serviceTypes.filter((s) => s !== service)
+        : [...prev.serviceTypes, service];
+      return { ...prev, serviceTypes: nextServices };
+    });
+  };
 
-  function handleContinue() {
+  const handleContinue = async () => {
+    if (submittingRef.current) return;
     Keyboard.dismiss();
-    setSubmitted(true);
-    if (!business) return;
-    const validationErrors = validateBusinessProfile(business);
-    if (Object.keys(validationErrors).length > 0) {
+
+    if (subview === 'details') {
+      if (!isValidBusinessName(business.businessName)) {
+        setError(t.businessProfile.errors.businessName);
+        scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+        return;
+      }
+      if (!isValidEstablishmentYear(business.establishmentYear)) {
+        setError(t.businessProfile.errors.establishmentYear);
+        return;
+      }
+      if (!business.establishmentType) {
+        setError(t.businessProfile.errors.establishmentType);
+        return;
+      }
+      if (!isValidNonNegativeInt(business.foodHandlersCount, 10000)) {
+        setError(t.businessProfile.errors.foodHandlers);
+        return;
+      }
+      if (!isValidNonNegativeInt(business.avgDailyCustomers, 500000)) {
+        setError(t.businessProfile.errors.dailyCustomers);
+        return;
+      }
+      if (!business.prepLocation) {
+        setError(t.businessProfile.errors.prepLocation);
+        return;
+      }
+      if (business.serviceTypes.length === 0) {
+        setError(t.businessProfile.errors.serviceTypes);
+        return;
+      }
+
+      setError('');
+      if (Platform.OS !== 'web') {
+        Haptics.selectionAsync().catch(() => {});
+      }
+      setBusinessSubview('schedule');
+      setSubview('schedule');
+      scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
       return;
     }
-    router.push('/(onboarding)/business-category');
-  }
+
+    const validationErrors = validateBusinessProfile(business);
+    if (Object.keys(validationErrors).length > 0) {
+      if (validationErrors.workingDays) setError(t.businessProfile.errors.workingDays);
+      else if (validationErrors.operatingHours) setError(t.businessProfile.errors.operatingHours);
+      else setError(t.businessProfile.errors.businessName);
+      return;
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setError('');
+
+    try {
+      if (params.returnTo === 'review') {
+        router.replace('/(onboarding)/profile-review');
+      } else {
+        router.push('/(onboarding)/business-category');
+      }
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const currentLangLabel =
+    SUPPORTED_LANGUAGES.find((l) => l.code === language)?.nativeLabel ?? 'English';
+  const isCompactPhone = height < 680 || width < 340;
+  const horizontalPad = width < 350 ? 16 : DimensionsToken.horizontalPadding;
+  const heroSize = isKeyboardOpen ? 64 : isCompactPhone ? 84 : 98;
+  const progressLabel = formatMessage(t.common.stepOf, { current: 2, total: 6 });
+
+  const scheduleMode = business.operatingHours.scheduleMode;
+  const is24HoursActive = scheduleMode === 'open_24_hours' || business.operatingHours.is24Hours;
+  const sameOvernight =
+    scheduleMode === 'same_every_day' &&
+    !is24HoursActive &&
+    isOvernightPair(business.operatingHours.openTime, business.operatingHours.closeTime);
 
   const prepOptions = PREP_LOCATIONS.map((loc) => ({
     value: loc as PrepLocation,
@@ -204,524 +411,998 @@ export default function BusinessProfileScreen() {
     { value: 'open_24_hours', label: t.businessProfile.scheduleModes.open_24_hours },
   ];
 
-  const presets: Exclude<WorkingDaysPreset, 'custom'>[] = [
-    'all_days',
-    'mon_fri',
-    'mon_sat',
-  ];
+  const scheduleSummaryText = formatScheduleSummary({
+    workingDays: business.workingDays,
+    hours: business.operatingHours,
+    dayLabels: t.businessProfile.days,
+    allDaysLabel: t.businessProfile.workingDaysPresets.all_days,
+    monFriLabel: t.businessProfile.workingDaysPresets.mon_fri,
+    monSatLabel: t.businessProfile.workingDaysPresets.mon_sat,
+    open24Label: t.businessProfile.open24HoursLabel,
+    byDayLabel: t.businessProfile.differentByDaySummary,
+    nextDayLabel: t.businessProfile.nextDaySuffix,
+    noDaysLabel: t.businessProfile.errors.workingDays,
+  });
+
+  const activeDaySchedule = editingDay
+    ? business.operatingHours.dailySchedules[editingDay]
+    : null;
+  const activeDayStatus: DayStatusValue = activeDaySchedule
+    ? !activeDaySchedule.isOpen
+      ? 'closed'
+      : activeDaySchedule.is24Hours
+        ? 'hours24'
+        : 'open'
+    : 'open';
 
   return (
-    <ScreenContainer
-      header={
-        <ScreenHeader
-          title={t.businessProfile.title}
-          subtitle={t.businessProfile.subtitle}
-          backLabel={t.common.back}
-          onBack={() => router.back()}
-          step={{
-            current: 2,
-            total: 6,
-            label: formatMessage(t.common.stepOf, { current: 2, total: 6 }),
-          }}
-        />
-      }
-      footer={
-        <BottomActionBar
-          secondaryAction={{
-            label: t.common.back,
-            onPress: () => router.back(),
-          }}
-          primaryAction={{
-            label: t.common.continue,
-            onPress: handleContinue,
-          }}
-        />
-      }
-    >
-      <AppInput
-        label={t.businessProfile.businessNameLabel}
-        placeholder={t.businessProfile.businessNamePlaceholder}
-        required
-        value={business.businessName}
-        maxLength={100}
-        autoCapitalize="words"
-        onChangeText={(text) =>
-          updateDraftProfile((prev) => ({
-            ...prev,
-            business: { ...prev.business, businessName: text },
-          }), 'business-profile')
-        }
-        error={getError('businessName')}
-      />
-
-      <View style={styles.rowTwo}>
-        <View style={styles.col}>
-          <AppInput
-            label={t.businessProfile.establishmentYearLabel}
-            placeholder={t.businessProfile.establishmentYearPlaceholder}
-            required
-            value={business.establishmentYear}
-            keyboardType="number-pad"
-            maxLength={4}
-            onChangeText={(text) =>
-              updateDraftProfile((prev) => ({
-                ...prev,
-                business: {
-                  ...prev.business,
-                  establishmentYear: text.replace(/\D/g, '').slice(0, 4),
-                },
-              }), 'business-profile')
-            }
-            error={getError('establishmentYear')}
-          />
-        </View>
-        <View style={styles.col}>
-          <AppInput
-            label={t.businessProfile.foodHandlersLabel}
-            placeholder={t.businessProfile.foodHandlersPlaceholder}
-            required
-            value={business.foodHandlersCount}
-            keyboardType="number-pad"
-            maxLength={4}
-            onChangeText={(text) =>
-              updateDraftProfile((prev) => ({
-                ...prev,
-                business: {
-                  ...prev.business,
-                  foodHandlersCount: text.replace(/\D/g, '').slice(0, 4),
-                },
-              }), 'business-profile')
-            }
-            error={getError('foodHandlers')}
-          />
-        </View>
-      </View>
-
-      <AppInput
-        label={t.businessProfile.dailyCustomersLabel}
-        placeholder={t.businessProfile.dailyCustomersPlaceholder}
-        required
-        value={business.avgDailyCustomers}
-        keyboardType="number-pad"
-        maxLength={6}
-        onChangeText={(text) =>
-          updateDraftProfile((prev) => ({
-            ...prev,
-            business: {
-              ...prev.business,
-              avgDailyCustomers: text.replace(/\D/g, '').slice(0, 6),
-            },
-          }), 'business-profile')
-        }
-        error={getError('dailyCustomers')}
-      />
-
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.businessProfile.establishmentTypeLabel} *
-        </AppText>
-        <View style={styles.listGap}>
-          {ESTABLISHMENT_TYPES.map((typeKey) => (
-            <SelectionCard
-              key={typeKey}
-              title={t.businessProfile.establishmentTypes[typeKey]}
-              selected={business.establishmentType === typeKey}
-              onPress={() =>
-                updateDraftProfile((prev) => ({
-                  ...prev,
-                  business: { ...prev.business, establishmentType: typeKey },
-                }), 'business-profile')
-              }
-            />
-          ))}
-        </View>
-        {getError('establishmentType') ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {getError('establishmentType')}
-          </AppText>
-        ) : null}
-      </View>
-
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.businessProfile.prepLocationLabel} *
-        </AppText>
-        <Choices
-          label={t.businessProfile.prepLocationLabel}
-          list={prepOptions.map((o) => o.label)}
-          selected={prepOptions.findIndex((o) => o.value === business.prepLocation)}
-          onSelect={(idx) => {
-            const picked = prepOptions[idx];
-            if (!picked) return;
-            updateDraftProfile((prev) => ({
-              ...prev,
-              business: { ...prev.business, prepLocation: picked.value },
-            }), 'business-profile');
-          }}
-        />
-        {getError('prepLocation') ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {getError('prepLocation')}
-          </AppText>
-        ) : null}
-      </View>
-
-      {business.needsScheduleConfirmation ? (
-        <GlassCard variant="mint" style={styles.confirmBanner}>
-          <Info size={16} color={Colors.forestGreen} strokeWidth={2.2} />
-          <AppText variant="caption" color={Colors.forestGreen} style={styles.confirmText}>
-            {t.businessProfile.confirmScheduleHint}
-          </AppText>
-        </GlassCard>
-      ) : null}
-
-      {/* Working Days Selector */}
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.businessProfile.workingDaysLabel} *
-        </AppText>
-
-        <View style={styles.presetRow}>
-          {presets.map((preset) => (
-            <MultiSelectChip
-              key={preset}
-              label={t.businessProfile.workingDaysPresets[preset]}
-              selected={activePreset === preset}
-              onPress={() => applyPreset(preset)}
-            />
-          ))}
-        </View>
-
-        <View style={styles.daysGrid}>
-          {DAYS_OF_WEEK.map((day) => {
-            const active = business.workingDays.includes(day);
-            return (
-              <Pressable
-                key={day}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: active }}
-                accessibilityLabel={t.businessProfile.days[day]}
-                onPress={() => toggleDay(day)}
-                style={({ pressed }) => [
-                  styles.dayPill,
-                  active && styles.dayPillActive,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <AppText
-                  variant="caption"
-                  color={active ? Colors.white : Colors.textPrimary}
-                >
-                  {t.businessProfile.days[day]}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {getError('workingDays') ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {getError('workingDays')}
-          </AppText>
-        ) : null}
-      </View>
-
-      {/* Business Operating Hours */}
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.businessProfile.operatingHoursLabel} *
-        </AppText>
-
-        <AnimatedSegmentedControl<ScheduleMode>
-          options={scheduleModeOptions}
-          value={scheduleMode}
-          accessibilityLabel={t.businessProfile.operatingHoursLabel}
-          onChange={setScheduleMode}
-        />
-
-        {scheduleMode === 'same_every_day' ? (
-          <GlassCard variant="white" style={styles.hoursCard}>
-            <View style={styles.rowTwo}>
-              <Time12Picker
-                label={t.businessProfile.opensAt}
-                value={business.operatingHours.openTime}
-                confirmLabel={t.common.confirm}
-                cancelLabel={t.common.cancel}
-                onChange={(nextTime) =>
-                  updateDraftProfile((prev) => ({
-                    ...prev,
-                    business: {
-                      ...prev.business,
-                      operatingHours: {
-                        ...prev.business.operatingHours,
-                        openTime: nextTime,
-                      },
-                    },
-                  }), 'business-profile')
-                }
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <StatusBar style="dark" />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          ref={scrollRef}
+          style={styles.flex}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.sm },
+          ]}
+        >
+          <View style={styles.innerMax}>
+            {/* Top Navigation + Single Progress Indicator */}
+            <View style={[styles.headerBlock, { paddingHorizontal: horizontalPad }]}>
+              <AuthTopBar
+                onBack={handleBack}
+                backLabel={t.common.back}
+                languageLabel={currentLangLabel}
+                onPressLanguage={() => setLangModalVisible(true)}
+                languageButtonLabel={t.common.changeLanguage}
+                disabled={isSubmitting}
+                blurTarget={blurTargetRef}
               />
-              <Time12Picker
-                label={t.businessProfile.closesAt}
-                value={business.operatingHours.closeTime}
-                confirmLabel={t.common.confirm}
-                cancelLabel={t.common.cancel}
-                onChange={(nextTime) =>
-                  updateDraftProfile((prev) => ({
-                    ...prev,
-                    business: {
-                      ...prev.business,
-                      operatingHours: {
-                        ...prev.business.operatingHours,
-                        closeTime: nextTime,
-                      },
-                    },
-                  }), 'business-profile')
-                }
+
+              <OnboardingProgressBar
+                step="business-profile"
+                subProgress={subview === 'details' ? 0.5 : 1}
+                label={progressLabel}
               />
             </View>
 
-            {sameOvernight ? (
-              <View style={styles.overnightRow}>
-                <Moon size={15} color={Colors.forestGreen} strokeWidth={2} />
-                <AppText variant="caption" color={Colors.forestGreen}>
-                  {t.businessProfile.overnightHint}
-                </AppText>
-              </View>
-            ) : null}
-          </GlassCard>
-        ) : null}
-
-        {scheduleMode === 'different_by_day' ? (
-          <View style={styles.dailyList}>
-            {DAYS_OF_WEEK.map((day) => {
-              const ds = business.operatingHours.dailySchedules[day];
-              const dayStatus: DayStatusValue = !ds.isOpen
-                ? 'closed'
-                : ds.is24Hours
-                ? 'hours24'
-                : 'open';
-              const dayOvernight =
-                ds.isOpen && !ds.is24Hours && isOvernightPair(ds.openTime, ds.closeTime);
-
-              return (
-                <GlassCard key={day} variant="white" style={styles.dayCard}>
-                  <View style={styles.dayHeader}>
-                    <AppText variant="bodyMedium" color={Colors.forestGreen}>
-                      {t.businessProfile.days[day]}
-                    </AppText>
-                    {ds.isOpen && business.workingDays.length > 1 ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          updateDraftProfile((prev) => ({
-                            ...prev,
-                            business: {
-                              ...prev.business,
-                              operatingHours: {
-                                ...prev.business.operatingHours,
-                                dailySchedules: copyHoursToOtherSelectedDays(
-                                  prev.business.operatingHours.dailySchedules,
-                                  day,
-                                  prev.business.workingDays
-                                ),
-                              },
-                            },
-                          }), 'business-profile')
-                        }
-                        style={styles.copyBtn}
-                      >
-                        <Copy size={13} color={Colors.emerald} strokeWidth={2.2} />
-                        <AppText variant="caption" color={Colors.emerald}>
-                          {t.businessProfile.copyToSelectedDays}
-                        </AppText>
-                      </Pressable>
-                    ) : null}
+            {/* Clean White Visual Stage */}
+            <View style={styles.stageContainer}>
+              <BlurTargetView ref={blurTargetRef} style={styles.blurTarget}>
+                <View style={[styles.heroRow, { paddingHorizontal: horizontalPad }]}>
+                  <BusinessStoreIllustration
+                    key={subview}
+                    mode={subview === 'details' ? 'store' : 'schedule'}
+                    size={heroSize}
+                    active={isScreenFocused && !isKeyboardOpen}
+                  />
+                  <View style={styles.heroTextCol}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[
+                        RefinedTypography.mainHeading,
+                        styles.heading,
+                        fontScale > 1.2 && { fontSize: 22, lineHeight: 30 },
+                      ]}
+                    >
+                      {subview === 'details'
+                        ? t.businessProfile.yourBusinessHeading
+                        : t.businessProfile.workingHoursHeading}
+                    </Text>
+                    <Text style={styles.supportingText}>
+                      {subview === 'details'
+                        ? t.businessProfile.yourBusinessSubtitle
+                        : t.businessProfile.workingHoursSubtitle}
+                    </Text>
                   </View>
+                </View>
+              </BlurTargetView>
 
-                  <AnimatedSegmentedControl<DayStatusValue>
-                    options={[
-                      { value: 'open', label: t.businessProfile.dayStatus.open },
-                      { value: 'closed', label: t.businessProfile.dayStatus.closed },
-                      { value: 'hours24', label: t.businessProfile.dayStatus.hours24 },
-                    ]}
-                    value={dayStatus}
-                    onChange={(nextStatus) =>
-                      updateDaySchedule(day, (prevDay) => ({
-                        ...prevDay,
-                        isOpen: nextStatus !== 'closed',
-                        is24Hours: nextStatus === 'hours24',
+              {/* Single Frosted Glass Form Surface */}
+              <View style={[styles.panelOuter, { paddingHorizontal: horizontalPad }]}>
+                <AnimatedEntrance key={subview} delay={40} offsetY={10} duration={260}>
+                  <GlassPanel
+                    blurTarget={blurTargetRef}
+                    blurIntensity={34}
+                    borderRadius={26}
+                    padding={isCompactPhone ? 16 : 20}
+                    shadowStrength="medium"
+                  >
+                    {subview === 'details' ? (
+                      <View style={styles.formStack}>
+                        {/* Business Name */}
+                        <View style={styles.fieldGroup}>
+                          <Text style={styles.fieldLabel}>
+                            {t.businessProfile.businessNameLabel}
+                          </Text>
+                          <View
+                            style={[
+                              styles.inputBox,
+                              nameFocused && styles.inputBoxFocused,
+                            ]}
+                          >
+                            <Store
+                              size={18}
+                              color={
+                                nameFocused
+                                  ? BrandPalette.emerald
+                                  : BrandPalette.secondaryText
+                              }
+                              strokeWidth={2}
+                            />
+                            <TextInput
+                              testID="business-name-input"
+                              accessibilityLabel={t.businessProfile.businessNameLabel}
+                              value={business.businessName}
+                              placeholder={t.businessProfile.businessNamePlaceholder}
+                              placeholderTextColor="#8B9B95"
+                              maxLength={100}
+                              autoCapitalize="words"
+                              returnKeyType="done"
+                              onFocus={() => setNameFocused(true)}
+                              onBlur={() => setNameFocused(false)}
+                              onChangeText={(businessName) =>
+                                patchBusiness((prev) => ({ ...prev, businessName }))
+                              }
+                              style={styles.textInput}
+                            />
+                          </View>
+                        </View>
+
+                        {/* Establishment Year Picker */}
+                        <EstablishmentYearPicker
+                          value={business.establishmentYear}
+                          onChange={(establishmentYear) =>
+                            patchBusiness((prev) => ({ ...prev, establishmentYear }))
+                          }
+                          questionLabel={t.businessProfile.establishmentYearLabel}
+                          placeholder={t.businessProfile.establishmentYearPlaceholder}
+                          cancelLabel={t.common.cancel}
+                          doneLabel={t.businessProfile.doneLabel}
+                        />
+
+                        {/* Illustrated Establishment Type Sheet */}
+                        <EstablishmentTypeSheet
+                          value={business.establishmentType}
+                          onSelect={(establishmentType) =>
+                            patchBusiness((prev) => ({ ...prev, establishmentType }))
+                          }
+                          questionLabel={t.businessProfile.establishmentTypeLabel}
+                          placeholder={t.businessProfile.establishmentTypePlaceholder}
+                          closeLabel={t.common.cancel}
+                          typeLabels={t.businessProfile.establishmentTypes}
+                        />
+
+                        {/* Food Handlers Numeric Stepper */}
+                        <NumericStepper
+                          value={business.foodHandlersCount}
+                          onChange={(foodHandlersCount) =>
+                            patchBusiness((prev) => ({ ...prev, foodHandlersCount }))
+                          }
+                          label={t.businessProfile.foodHandlersLabel}
+                          placeholder={t.businessProfile.foodHandlersPlaceholder}
+                          min={0}
+                          max={10000}
+                        />
+
+                        {/* Average Daily Customers (Exact numeric + shortcuts) */}
+                        <CustomerVolumeInput
+                          value={business.avgDailyCustomers}
+                          onChange={(avgDailyCustomers) =>
+                            patchBusiness((prev) => ({ ...prev, avgDailyCustomers }))
+                          }
+                          label={t.businessProfile.dailyCustomersLabel}
+                          placeholder={t.businessProfile.dailyCustomersPlaceholder}
+                        />
+
+                        {/* Food Preparation Location */}
+                        <View style={styles.fieldGroup}>
+                          <Text style={styles.fieldLabel}>
+                            {t.businessProfile.prepLocationLabel}
+                          </Text>
+                          <View
+                            accessibilityRole="radiogroup"
+                            accessibilityLabel={t.businessProfile.prepLocationLabel}
+                            style={styles.prepList}
+                          >
+                            {prepOptions.map((option) => {
+                              const isSelected = business.prepLocation === option.value;
+                              return (
+                                <Pressable
+                                  key={option.value}
+                                  testID={`prep-option-${option.value}`}
+                                  accessibilityRole="radio"
+                                  accessibilityState={{ checked: isSelected }}
+                                  accessibilityLabel={option.label}
+                                  onPress={() => {
+                                    if (Platform.OS !== 'web') {
+                                      Haptics.selectionAsync().catch(() => {});
+                                    }
+                                    patchBusiness((prev) => ({
+                                      ...prev,
+                                      prepLocation: option.value,
+                                    }));
+                                  }}
+                                  style={({ pressed }) => [
+                                    styles.prepOptionRow,
+                                    isSelected && styles.prepOptionRowSelected,
+                                    pressed && styles.pressedSoft,
+                                  ]}
+                                >
+                                  <View
+                                    style={[
+                                      styles.prepIconWrap,
+                                      isSelected && styles.prepIconWrapSelected,
+                                    ]}
+                                  >
+                                    {getPrepLocationIcon(option.value, isSelected)}
+                                  </View>
+                                  <Text
+                                    style={[
+                                      styles.prepOptionText,
+                                      isSelected && styles.prepOptionTextSelected,
+                                    ]}
+                                  >
+                                    {option.label}
+                                  </Text>
+                                  <View
+                                    style={[
+                                      styles.prepCheckCircle,
+                                      isSelected && styles.prepCheckCircleSelected,
+                                    ]}
+                                  >
+                                    <AnimatedCheckmark
+                                      visible={isSelected}
+                                      size={12}
+                                      color={BrandPalette.emerald}
+                                      strokeWidth={2.6}
+                                    />
+                                  </View>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+
+                        {/* Service Type Multi-Select Chips */}
+                        <View style={styles.fieldGroup}>
+                          <Text style={styles.fieldLabel}>
+                            {t.businessProfile.serviceTypeLabel}
+                          </Text>
+                          <View style={styles.servicesWrap}>
+                            {SERVICE_TYPES.map((service) => {
+                              const isSelected = business.serviceTypes.includes(service);
+                              return (
+                                <Pressable
+                                  key={service}
+                                  testID={`service-chip-${service}`}
+                                  accessibilityRole="checkbox"
+                                  accessibilityState={{ checked: isSelected }}
+                                  onPress={() => toggleService(service)}
+                                  style={({ pressed }) => [
+                                    styles.serviceChip,
+                                    isSelected && styles.serviceChipSelected,
+                                    pressed && styles.pressedSoft,
+                                  ]}
+                                >
+                                  {getServiceIcon(service, isSelected)}
+                                  <Text
+                                    style={[
+                                      styles.serviceText,
+                                      isSelected && styles.serviceTextSelected,
+                                    ]}
+                                  >
+                                    {t.businessProfile.serviceTypes[service]}
+                                  </Text>
+                                  {isSelected ? (
+                                    <AnimatedCheckmark
+                                      visible
+                                      size={12}
+                                      color={BrandPalette.white}
+                                      strokeWidth={2.6}
+                                    />
+                                  ) : null}
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.formStack}>
+                        {/* Working Days Selector */}
+                        <WorkingDaysSelector
+                          workingDays={business.workingDays}
+                          onToggleDay={toggleDay}
+                          onSelectPreset={applyPreset}
+                          label={t.businessProfile.workingDaysLabel}
+                          dayLabels={t.businessProfile.days}
+                          presetLabels={t.businessProfile.workingDaysPresets}
+                        />
+
+                        {/* Schedule Mode */}
+                        <View style={styles.fieldGroup}>
+                          <Text style={styles.fieldLabel}>
+                            {t.businessProfile.operatingHoursLabel}
+                          </Text>
+                          <AnimatedSegmentedControl
+                            options={scheduleModeOptions}
+                            value={scheduleMode}
+                            onChange={setScheduleMode}
+                            accessibilityLabel={t.businessProfile.operatingHoursLabel}
+                          />
+                        </View>
+
+                        {/* Open 24 Hours Switch (for same_every_day / open_24_hours) */}
+                        {scheduleMode !== 'different_by_day' ? (
+                          <View style={styles.switchRow}>
+                            <View style={styles.switchLabelWrap}>
+                              <Clock
+                                size={17}
+                                color={BrandPalette.emerald}
+                                strokeWidth={2.1}
+                              />
+                              <Text style={styles.switchLabel}>
+                                {t.businessProfile.open24HoursLabel}
+                              </Text>
+                            </View>
+                            <Switch
+                              testID="open-24-hours-switch"
+                              accessibilityLabel={t.businessProfile.open24HoursLabel}
+                              value={is24HoursActive}
+                              onValueChange={(nextVal) =>
+                                setScheduleMode(
+                                  nextVal ? 'open_24_hours' : 'same_every_day'
+                                )
+                              }
+                              trackColor={{
+                                false: '#D6DFDB',
+                                true: BrandPalette.emerald,
+                              }}
+                              thumbColor={BrandPalette.white}
+                            />
+                          </View>
+                        ) : null}
+
+                        {/* Same Hours Pickers */}
+                        {scheduleMode === 'same_every_day' && !is24HoursActive ? (
+                          <View style={styles.timeSection}>
+                            <View style={styles.timeRow}>
+                              <Time12Picker
+                                label={t.businessProfile.opensAt}
+                                value={business.operatingHours.openTime}
+                                confirmLabel={t.businessProfile.doneLabel}
+                                cancelLabel={t.common.cancel}
+                                onChange={(openTime) =>
+                                  patchBusiness((prev) => ({
+                                    ...prev,
+                                    needsScheduleConfirmation: false,
+                                    operatingHours: {
+                                      ...prev.operatingHours,
+                                      openTime,
+                                    },
+                                  }))
+                                }
+                              />
+                              <Time12Picker
+                                label={t.businessProfile.closesAt}
+                                value={business.operatingHours.closeTime}
+                                confirmLabel={t.businessProfile.doneLabel}
+                                cancelLabel={t.common.cancel}
+                                onChange={(closeTime) =>
+                                  patchBusiness((prev) => ({
+                                    ...prev,
+                                    needsScheduleConfirmation: false,
+                                    operatingHours: {
+                                      ...prev.operatingHours,
+                                      closeTime,
+                                    },
+                                  }))
+                                }
+                              />
+                            </View>
+
+                            {sameOvernight ? (
+                              <View style={styles.overnightBadge}>
+                                <Moon
+                                  size={14}
+                                  color={BrandPalette.emerald}
+                                  strokeWidth={2.2}
+                                />
+                                <Text style={styles.overnightText}>
+                                  {t.businessProfile.overnightHint}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        {/* Different Hours by Day Grouped List */}
+                        {scheduleMode === 'different_by_day' ? (
+                          <View style={styles.daysListGroup}>
+                            {DAYS_OF_WEEK.map((day, idx) => {
+                              const ds = business.operatingHours.dailySchedules[day];
+                              const dayOvernight =
+                                ds.isOpen &&
+                                !ds.is24Hours &&
+                                isOvernightPair(ds.openTime, ds.closeTime);
+                              const timingLabel = !ds.isOpen
+                                ? t.businessProfile.dayStatus.closed
+                                : ds.is24Hours
+                                  ? t.businessProfile.dayStatus.hours24
+                                  : `${formatTime12Hour(ds.openTime)} – ${formatTime12Hour(ds.closeTime)}${
+                                      dayOvernight ? ` (${t.businessProfile.nextDaySuffix})` : ''
+                                    }`;
+
+                              return (
+                                <Pressable
+                                  key={day}
+                                  testID={`day-schedule-row-${day}`}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${t.businessProfile.days[day]}, ${timingLabel}`}
+                                  onPress={() => setEditingDay(day)}
+                                  style={({ pressed }) => [
+                                    styles.dayListRow,
+                                    idx > 0 && styles.dayListDivider,
+                                    pressed && styles.pressedSoft,
+                                  ]}
+                                >
+                                  <Text style={styles.dayListName}>
+                                    {t.businessProfile.days[day]}
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.dayListTiming,
+                                      !ds.isOpen && styles.dayListClosed,
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {timingLabel}
+                                  </Text>
+                                  <Pencil
+                                    size={14}
+                                    color={BrandPalette.emerald}
+                                    strokeWidth={2.2}
+                                  />
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+
+                        {/* Compact Human-Readable Schedule Summary */}
+                        <View style={styles.summaryBox}>
+                          <Text style={styles.summaryLabel}>
+                            {t.businessProfile.scheduleSummaryLabel}
+                          </Text>
+                          <Text style={styles.summaryValue}>
+                            {scheduleSummaryText}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+
+                    {/* Inline Validation Error */}
+                    {error ? (
+                      <View style={styles.errorRow} accessibilityRole="alert">
+                        <CircleAlert
+                          size={16}
+                          color={Colors.error}
+                          strokeWidth={2.2}
+                        />
+                        <Text style={styles.errorText}>{error}</Text>
+                      </View>
+                    ) : null}
+                  </GlassPanel>
+                </AnimatedEntrance>
+              </View>
+            </View>
+
+            {/* Primary CTA */}
+            <View style={[styles.ctaWrap, { paddingHorizontal: horizontalPad }]}>
+              <PremiumActionButton
+                testID="business-continue-button"
+                label={
+                  subview === 'details'
+                    ? t.common.continue
+                    : params.returnTo === 'review'
+                      ? t.common.saveChanges
+                      : t.common.continue
+                }
+                onPress={handleContinue}
+                loading={isSubmitting}
+              />
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <LanguagePickerModal
+        visible={langModalVisible}
+        onClose={() => setLangModalVisible(false)}
+      />
+
+      {/* Day Schedule Editor Sheet (for Different Hours by Day) */}
+      <Modal
+        transparent
+        animationType="fade"
+        visible={editingDay !== null}
+        onRequestClose={() => setEditingDay(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setEditingDay(null)}
+            accessibilityLabel={t.common.cancel}
+          />
+          {editingDay && activeDaySchedule ? (
+            <View
+              accessibilityViewIsModal
+              style={[
+                styles.daySheet,
+                { paddingBottom: Math.max(insets.bottom, Spacing.lg) + Spacing.sm },
+              ]}
+            >
+              <View style={styles.handleBar} />
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>
+                  {t.businessProfile.days[editingDay]}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setEditingDay(null)}
+                  style={styles.closeBtn}
+                >
+                  <X size={20} color={BrandPalette.primaryText} strokeWidth={2.2} />
+                </Pressable>
+              </View>
+
+              <AnimatedSegmentedControl<DayStatusValue>
+                options={[
+                  { value: 'open', label: t.businessProfile.dayStatus.open },
+                  { value: 'closed', label: t.businessProfile.dayStatus.closed },
+                  { value: 'hours24', label: t.businessProfile.dayStatus.hours24 },
+                ]}
+                value={activeDayStatus}
+                onChange={(status) => {
+                  updateDaySchedule(editingDay, (prev) => ({
+                    ...prev,
+                    isOpen: status !== 'closed',
+                    is24Hours: status === 'hours24',
+                  }));
+                }}
+                accessibilityLabel={t.businessProfile.days[editingDay]}
+              />
+
+              {activeDaySchedule.isOpen && !activeDaySchedule.is24Hours ? (
+                <View style={styles.timeRow}>
+                  <Time12Picker
+                    label={t.businessProfile.opensAt}
+                    value={activeDaySchedule.openTime}
+                    confirmLabel={t.businessProfile.doneLabel}
+                    cancelLabel={t.common.cancel}
+                    compact
+                    onChange={(openTime) =>
+                      updateDaySchedule(editingDay, (prev) => ({
+                        ...prev,
+                        openTime,
                       }))
                     }
                   />
+                  <Time12Picker
+                    label={t.businessProfile.closesAt}
+                    value={activeDaySchedule.closeTime}
+                    confirmLabel={t.businessProfile.doneLabel}
+                    cancelLabel={t.common.cancel}
+                    compact
+                    onChange={(closeTime) =>
+                      updateDaySchedule(editingDay, (prev) => ({
+                        ...prev,
+                        closeTime,
+                      }))
+                    }
+                  />
+                </View>
+              ) : null}
 
-                  {dayStatus === 'open' ? (
-                    <>
-                      <View style={styles.rowTwo}>
-                        <Time12Picker
-                          compact
-                          label={t.businessProfile.opensAt}
-                          value={ds.openTime}
-                          confirmLabel={t.common.confirm}
-                          cancelLabel={t.common.cancel}
-                          onChange={(nextTime) =>
-                            updateDaySchedule(day, (prevDay) => ({
-                              ...prevDay,
-                              openTime: nextTime,
-                            }))
-                          }
-                        />
-                        <Time12Picker
-                          compact
-                          label={t.businessProfile.closesAt}
-                          value={ds.closeTime}
-                          confirmLabel={t.common.confirm}
-                          cancelLabel={t.common.cancel}
-                          onChange={(nextTime) =>
-                            updateDaySchedule(day, (prevDay) => ({
-                              ...prevDay,
-                              closeTime: nextTime,
-                            }))
-                          }
-                        />
-                      </View>
-                      {dayOvernight ? (
-                        <View style={styles.overnightRow}>
-                          <Moon size={14} color={Colors.forestGreen} strokeWidth={2} />
-                          <AppText variant="caption" color={Colors.forestGreen}>
-                            {t.businessProfile.overnightHint}
-                          </AppText>
-                        </View>
-                      ) : null}
-                    </>
-                  ) : null}
-                </GlassCard>
-              );
-            })}
-          </View>
-        ) : null}
-
-        {scheduleMode === 'open_24_hours' ? (
-          <GlassCard variant="emerald" style={styles.hours24Card}>
-            <AppText variant="bodyMedium" color={Colors.white}>
-              {t.businessProfile.open24HoursLabel}
-            </AppText>
-          </GlassCard>
-        ) : null}
-
-        {getError('operatingHours') ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {getError('operatingHours')}
-          </AppText>
-        ) : null}
-      </View>
-
-      <View style={styles.section}>
-        <AppText variant="label" color={Colors.textPrimary}>
-          {t.businessProfile.serviceTypeLabel} *
-        </AppText>
-        <View style={styles.chipWrap}>
-          {SERVICE_TYPES.map((service) => (
-            <MultiSelectChip
-              key={service}
-              label={t.businessProfile.serviceTypes[service]}
-              selected={business.serviceTypes.includes(service)}
-              onPress={() => toggleService(service)}
-            />
-          ))}
+              <Pressable
+                testID="copy-day-hours-button"
+                accessibilityRole="button"
+                onPress={() => {
+                  patchBusiness((prev) => ({
+                    ...prev,
+                    operatingHours: {
+                      ...prev.operatingHours,
+                      dailySchedules: copyHoursToOtherSelectedDays(
+                        prev.operatingHours.dailySchedules,
+                        editingDay,
+                        prev.workingDays
+                      ),
+                    },
+                  }));
+                  setEditingDay(null);
+                }}
+                style={({ pressed }) => [
+                  styles.copyBtn,
+                  pressed && styles.pressedSoft,
+                ]}
+              >
+                <Copy size={16} color={BrandPalette.emerald} strokeWidth={2.1} />
+                <Text style={styles.copyBtnText}>
+                  {t.businessProfile.copyToSelectedDays}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
-        {getError('serviceTypes') ? (
-          <AppText variant="caption" color={Colors.error} accessibilityRole="alert">
-            {getError('serviceTypes')}
-          </AppText>
-        ) : null}
-      </View>
-    </ScreenContainer>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  confirmBanner: {
+  safeArea: {
+    flex: 1,
+    backgroundColor: BrandPalette.white,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  innerMax: {
+    width: '100%',
+    maxWidth: DimensionsToken.maxContentWidth,
+    alignSelf: 'center',
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  headerBlock: {
+    paddingTop: Spacing.xs,
+    gap: 10,
+  },
+  stageContainer: {
+    width: '100%',
+    marginTop: 6,
+  },
+  blurTarget: {
+    width: '100%',
+  },
+  heroRow: {
+    backgroundColor: BrandPalette.white,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.xs,
+    gap: 14,
+    paddingVertical: Spacing.xs,
   },
-  confirmText: {
+  heroTextCol: {
     flex: 1,
+    gap: 3,
   },
-  rowTwo: {
+  heading: {
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  supportingText: {
+    fontFamily: FontFamily.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: BrandPalette.secondaryText,
+    includeFontPadding: false,
+  },
+  panelOuter: {
+    width: '100%',
+    marginTop: Spacing.xs,
+  },
+  formStack: {
+    gap: 18,
+  },
+  fieldGroup: {
+    gap: 8,
+  },
+  fieldLabel: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 15,
+    lineHeight: 22,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  inputBox: {
     flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  col: {
-    flex: 1,
-  },
-  section: {
-    gap: Spacing.xs + 2,
-  },
-  listGap: {
-    gap: Spacing.xs,
-  },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs,
-  },
-  daysGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs,
-  },
-  dayPill: {
-    minWidth: 46,
-    minHeight: DimensionsToken.minTouchTarget - 4,
-    paddingHorizontal: Spacing.sm,
-    borderRadius: Radii.md,
+    alignItems: 'center',
+    minHeight: 54,
+    borderRadius: 15,
+    backgroundColor: BrandPalette.white,
     borderWidth: 1.5,
-    borderColor: Colors.border,
-    backgroundColor: Colors.white,
+    borderColor: 'rgba(23, 35, 30, 0.14)',
+    paddingHorizontal: 14,
+    gap: 10,
+  },
+  inputBoxFocused: {
+    borderColor: BrandPalette.emerald,
+  },
+  textInput: {
+    flex: 1,
+    fontFamily: FontFamily.regular,
+    fontSize: 15,
+    color: BrandPalette.primaryText,
+    minHeight: 48,
+    includeFontPadding: false,
+    paddingVertical: 0,
+  },
+  prepList: {
+    gap: 8,
+  },
+  prepOptionRow: {
+    minHeight: 52,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    borderColor: 'rgba(23, 35, 30, 0.12)',
+    backgroundColor: BrandPalette.white,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  prepOptionRowSelected: {
+    backgroundColor: BrandPalette.emerald,
+    borderColor: BrandPalette.emerald,
+  },
+  prepIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: '#EDF6F1',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dayPillActive: {
-    backgroundColor: Colors.emerald,
-    borderColor: Colors.emerald,
+  prepIconWrapSelected: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
-  pressed: {
-    opacity: 0.85,
+  prepOptionText: {
+    flex: 1,
+    fontFamily: FontFamily.medium,
+    fontSize: 15,
+    lineHeight: 21,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
   },
-  hoursCard: {
-    gap: Spacing.sm,
+  prepOptionTextSelected: {
+    color: BrandPalette.white,
+    fontFamily: FontFamily.semiBold,
   },
-  hours24Card: {
+  prepCheckCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: 'rgba(23, 35, 30, 0.16)',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  dailyList: {
-    gap: Spacing.sm,
+  prepCheckCircleSelected: {
+    backgroundColor: BrandPalette.white,
+    borderColor: BrandPalette.white,
   },
-  dayCard: {
-    gap: Spacing.sm,
+  servicesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  dayHeader: {
+  serviceChip: {
+    minHeight: DimensionsToken.minTouchTarget,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(23, 35, 30, 0.12)',
+    backgroundColor: BrandPalette.white,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  serviceChipSelected: {
+    backgroundColor: BrandPalette.emerald,
+    borderColor: BrandPalette.emerald,
+  },
+  serviceText: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  serviceTextSelected: {
+    color: BrandPalette.white,
+    fontFamily: FontFamily.semiBold,
+  },
+  switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.xs,
+    minHeight: DimensionsToken.minTouchTarget,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#F6F9F7',
   },
-  copyBtn: {
+  switchLabelWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: Spacing.xs,
+    gap: 8,
+    flex: 1,
   },
-  overnightRow: {
+  switchLabel: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  timeSection: {
+    gap: 10,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  overnightBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#EDF6F1',
   },
-  chipWrap: {
+  overnightText: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: BrandPalette.emerald,
+    includeFontPadding: false,
+  },
+  daysListGroup: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(23, 35, 30, 0.10)',
+    backgroundColor: BrandPalette.white,
+    overflow: 'hidden',
+  },
+  dayListRow: {
+    minHeight: DimensionsToken.minTouchTarget,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs,
+    alignItems: 'center',
+    gap: 10,
+  },
+  dayListDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(23, 35, 30, 0.10)',
+  },
+  dayListName: {
+    width: 44,
+    fontFamily: FontFamily.semiBold,
+    fontSize: 14,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  dayListTiming: {
+    flex: 1,
+    fontFamily: FontFamily.regular,
+    fontSize: 13,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  dayListClosed: {
+    color: BrandPalette.secondaryText,
+  },
+  summaryBox: {
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#F4F8F6',
+    gap: 2,
+  },
+  summaryLabel: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 11,
+    lineHeight: 15,
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+    color: BrandPalette.emerald,
+    includeFontPadding: false,
+  },
+  summaryValue: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    lineHeight: 19,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  errorText: {
+    flex: 1,
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.error,
+    includeFontPadding: false,
+  },
+  ctaWrap: {
+    paddingTop: Spacing.lg,
+    width: '100%',
+  },
+  pressedSoft: {
+    opacity: 0.74,
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(4, 61, 46, 0.40)',
+  },
+  daySheet: {
+    backgroundColor: BrandPalette.white,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: 10,
+    gap: 16,
+  },
+  handleBar: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(23, 35, 30, 0.16)',
+    alignSelf: 'center',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sheetTitle: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 18,
+    color: BrandPalette.primaryText,
+    includeFontPadding: false,
+  },
+  closeBtn: {
+    width: DimensionsToken.minTouchTarget,
+    height: DimensionsToken.minTouchTarget,
+    borderRadius: 24,
+    backgroundColor: '#F4F7F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  copyBtn: {
+    minHeight: DimensionsToken.minTouchTarget,
+    borderRadius: 14,
+    backgroundColor: '#EDF6F1',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  copyBtnText: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 14,
+    color: BrandPalette.emerald,
+    includeFontPadding: false,
   },
 });
