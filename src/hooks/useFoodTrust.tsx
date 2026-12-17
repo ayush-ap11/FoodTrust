@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { TRANSLATIONS } from '../i18n';
 import type { Translations } from '../i18n/types';
-import { getApplicableQuestions } from '../features/assessment/engine/applicabilityEngine';
+import { selectEssentialQuestions } from '../features/assessment/engine/applicabilityEngine';
 import {
   type AssessmentProgressSummary,
   computeAssessmentProgress,
@@ -692,7 +692,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
   }, [assessmentSession, savedProfile]);
 
   const applicableQuestions = useMemo(
-    () => getApplicableQuestions(savedProfile, assessmentSession?.answers ?? {}),
+    () => selectEssentialQuestions(savedProfile, assessmentSession?.answers ?? {}),
     [assessmentSession?.answers, savedProfile]
   );
   const applicableQuestionsRef = useRef(applicableQuestions);
@@ -780,7 +780,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
         updatedAt: new Date().toISOString(),
       };
       const nextAnswers = { ...base.answers, [questionId]: nextAnswer };
-      const nextApplicableDefs = getApplicableQuestions(profile, nextAnswers);
+      const nextApplicableDefs = selectEssentialQuestions(profile, nextAnswers);
       const nextApplicable = nextApplicableDefs.map((q) => q.id);
       const nextProgress = computeAssessmentProgress(nextApplicable, nextAnswers);
       const linkedEvidenceIds = collectLinkedEvidenceIds(
@@ -836,7 +836,7 @@ export function FoodTrustProvider({ children }: { children: React.ReactNode }) {
     const existing = assessmentSessionRef.current;
     const profile = savedProfileRef.current;
     const base = existing ?? createEmptyAssessmentSession(profile);
-    const nextApplicableDefs = getApplicableQuestions(profile, base.answers);
+    const nextApplicableDefs = selectEssentialQuestions(profile, base.answers);
     const nextApplicable = nextApplicableDefs.map((q) => q.id);
     const nextProgress = computeAssessmentProgress(nextApplicable, base.answers);
     const linkedEvidenceIds = collectLinkedEvidenceIds(

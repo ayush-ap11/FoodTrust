@@ -1,15 +1,15 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import {
-  AlertCircle,
-  ArrowRight,
   Camera,
   ChevronRight,
   ClipboardCheck,
   FileBadge,
-  Store,
+  GraduationCap,
+  MapPin,
+  Sparkles,
 } from 'lucide-react-native';
-import React, { useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -17,42 +17,77 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GlassPanel } from '@/components/glass/GlassPanel';
+import { PremiumActionButton } from '@/components/glass/PremiumActionButton';
+import { AssessmentJourneyIllustration } from '@/components/illustrations/dashboard/AssessmentJourneyIllustration';
+import { DashboardBusinessIllustration } from '@/components/illustrations/dashboard/DashboardBusinessIllustration';
+import { ExamProgressIllustration } from '@/components/illustrations/dashboard/ExamProgressIllustration';
+import { AccountAvatarButton } from '@/components/navigation/AccountAvatarButton';
+import { AccountMenuSheet } from '@/components/navigation/AccountMenuSheet';
+import { LanguagePickerModal } from '@/components/navigation/LanguagePickerModal';
 import { LanguageSwitcher } from '@/components/navigation/LanguageSwitcher';
 import { AppText } from '@/components/ui/AppText';
-import { Colors, DimensionsToken, Motion, Radii, Spacing } from '@/constants/tokens';
-import { Art } from '@/features/foodtrustUI/ui';
+import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog';
+import { BrandPalette, Colors, DimensionsToken, FontFamily, Motion, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { formatMessage } from '@/i18n';
-
-function getIstHour(): number {
-  const istMs = Date.now() + 330 * 60 * 1000;
-  return new Date(istMs).getUTCHours();
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'FT';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
+import {
+  loadLatestDevExamResult,
+  loadLatestRealExamResult,
+} from '@/storage/ExamResultStorage';
+import type { ExamEvaluationResult } from '@/types/exam';
 
 export default function DashboardHomeScreen() {
   const {
     t,
     savedProfile,
     registration,
+    documents,
     premisesProgress,
     assessmentProgress,
     recommendations,
     dashboardProgress,
     nextAction,
+    startEditingSavedProfile,
+    logoutDemo,
   } = useFoodTrust();
 
+  const isFocused = useIsFocused();
   const reducedMotion = useReducedMotion();
+  const { width } = useWindowDimensions();
+  const useTwoByTwo = width < 480;
+
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [langModalOpen, setLangModalOpen] = useState(false);
+  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+  const [latestExamResult, setLatestExamResult] = useState<ExamEvaluationResult | null>(null);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    let active = true;
+    const ownerKey = savedProfile?.id ?? 'local_owner';
+    void loadLatestRealExamResult(ownerKey).then(async (realRes) => {
+      if (realRes) {
+        if (active) setLatestExamResult(realRes);
+        return;
+      }
+      if (__DEV__) {
+        const devRes = await loadLatestDevExamResult(ownerKey);
+        if (active) setLatestExamResult(devRes);
+      } else if (active) {
+        setLatestExamResult(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isFocused, savedProfile?.id]);
+
   const barRatio = useSharedValue(dashboardProgress.overallPercent / 100);
 
   useEffect(() => {
+    if (!isFocused) return;
     const target = dashboardProgress.overallPercent / 100;
     if (reducedMotion) {
       barRatio.value = target;
@@ -62,36 +97,83 @@ export default function DashboardHomeScreen() {
         easing: Easing.out(Easing.cubic),
       });
     }
-  }, [barRatio, dashboardProgress.overallPercent, reducedMotion]);
+  }, [barRatio, dashboardProgress.overallPercent, isFocused, reducedMotion]);
 
   const progressFillStyle = useAnimatedStyle(() => ({
     width: `${Math.round(barRatio.value * 100)}%`,
   }));
 
-  const istHour = getIstHour();
+  const localHour = new Date().getHours();
   const greetingPrefix =
-    istHour < 12
+    localHour < 12
       ? t.assessment.dashboard.greetingMorning
-      : istHour < 17
+      : localHour < 17
       ? t.assessment.dashboard.greetingAfternoon
       : t.assessment.dashboard.greetingEvening;
 
+  const fullName = savedProfile?.owner.fullName.trim() || t.common.appName;
   const firstName = savedProfile?.owner.fullName.trim().split(/\s+/)[0] ?? '';
-  const greetingText = firstName ? `${greetingPrefix}, ${firstName}` : greetingPrefix;
-  const initials = getInitials(savedProfile?.owner.fullName ?? '');
 
   const businessName = savedProfile?.business.businessName || t.common.appName;
   const primaryCat = savedProfile?.categories.primaryCategory
     ? t.businessCategory.items[savedProfile.categories.primaryCategory]
     : '';
   const city = savedProfile?.address.cityOrVillage ?? '';
-  const regStatusLabel = registration?.registrationType
-    ? t.registration.statuses[registration.registrationType === 'NOT_REGISTERED' || registration.registrationType === 'UNKNOWN' ? 'NOT_PROVIDED' : registration.verificationStatus]
-    : t.registration.statuses.NOT_PROVIDED;
+
+  const hasUnsyncedData =
+    documents.length > 0 && registration?.verificationStatus === 'NOT_PROVIDED';
 
   const actionCopy = t.assessment.dashboard.nextActions[nextAction.id];
+  const isExamNext = nextAction.route.includes('(exam)');
   const topRecommendations = recommendations.slice(0, 3);
   const recTitlesMap = t.assessment.ui.recTitles as Record<string, string>;
+
+  const regRoute = registration?.completedAt
+    ? '/(registration)/registration-summary'
+    : registration?.lastStep
+    ? `/(registration)/${registration.lastStep}`
+    : '/(registration)/registration-status';
+
+  const quickActions = [
+    {
+      key: 'assessment',
+      label: t.assessment.dashboard.tabs.assessment,
+      sub: `${assessmentProgress.answeredCount}/${assessmentProgress.totalApplicable}`,
+      icon: ClipboardCheck,
+      onPress: () => router.push('/(main)/assessment'),
+    },
+    {
+      key: 'documents',
+      label: t.assessment.dashboard.tabs.documents,
+      sub: `${documents.length}`,
+      icon: FileBadge,
+      onPress: () => router.push('/(main)/documents'),
+    },
+    {
+      key: 'photos',
+      label: t.assessment.dashboard.assessmentTab.photosCardTitle,
+      sub: `${premisesProgress.capturedCount}/${premisesProgress.total}`,
+      icon: Camera,
+      onPress: () =>
+        router.push({
+          pathname: (premisesProgress.completed > 0
+            ? '/(premises)/photo-checklist'
+            : '/(premises)/premises-introduction') as never,
+          params: { returnTo: 'home' },
+        }),
+    },
+    {
+      key: 'exam',
+      label: t.examPrep.entry.title,
+      sub: t.examPrep.entry.subtitle,
+      icon: GraduationCap,
+      onPress: () =>
+        router.push({
+          pathname: '/(exam)/overview',
+          params: { returnTo: 'home' },
+        }),
+    },
+  ];
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
@@ -100,281 +182,262 @@ export default function DashboardHomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerMax}>
-          {/* Compact Header */}
+          {/* Personalized Header */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <Art name="mark" w={30} />
+              <AppText variant="caption" color={Colors.textSecondary} style={styles.greetingSub}>
+                {greetingPrefix},
+              </AppText>
               <AppText
-                variant="subtitle"
-                color={Colors.textPrimary}
+                variant="title"
+                color={BrandPalette.primaryText}
                 numberOfLines={1}
-                style={styles.greetingText}
+                style={styles.greetingName}
               >
-                {greetingText}
+                {firstName || t.common.appName}
               </AppText>
             </View>
             <View style={styles.headerRight}>
               <LanguageSwitcher />
-              <Pressable
-                accessibilityRole="button"
+              <AccountAvatarButton
+                name={fullName}
                 accessibilityLabel={t.assessment.dashboard.tabs.profile}
-                onPress={() => router.push('/(main)/profile')}
-                style={styles.avatar}
-              >
-                <AppText variant="caption" color={Colors.white}>
-                  {initials}
-                </AppText>
-              </Pressable>
+                onPress={() => setAccountMenuOpen(true)}
+              />
             </View>
           </View>
 
-          {/* Business Identity Strip (no sensitive phone/FSSAI/GPS) */}
+          {/* Compact Business Identity */}
           <View style={styles.identityStrip}>
-            <AppText variant="title" color={Colors.textPrimary} numberOfLines={1}>
-              {businessName}
-            </AppText>
-            <AppText variant="caption" color={Colors.textSecondary} numberOfLines={1}>
-              {[primaryCat, city, regStatusLabel].filter(Boolean).join(' · ')}
-            </AppText>
+            <DashboardBusinessIllustration size={52} />
+            <View style={styles.identityTextCol}>
+              <AppText variant="bodyMedium" color={BrandPalette.primaryText} numberOfLines={1}>
+                {businessName}
+              </AppText>
+              <View style={styles.identityMetaRow}>
+                {primaryCat ? (
+                  <AppText variant="caption" color={BrandPalette.emerald} numberOfLines={1} style={styles.catLabel}>
+                    {primaryCat}
+                  </AppText>
+                ) : null}
+                {city ? (
+                  <View style={styles.locRow}>
+                    <MapPin size={12} color={Colors.textSecondary} strokeWidth={2.1} />
+                    <AppText variant="caption" color={Colors.textSecondary} numberOfLines={1}>
+                      {city}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+            </View>
           </View>
 
-          {/* Solid Emerald Hero Card */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
+          {/* Primary White-Glass Hero */}
+          <GlassPanel borderRadius={26} padding={20} shadowStrength="soft">
+            <View style={styles.heroTopRow}>
               <View style={styles.heroTextCol}>
-                <AppText variant="caption" color="#D6EFE6">
-                  {t.assessment.dashboard.setupProgressLabel}
+                <View style={styles.percentPill}>
+                  <Sparkles size={12} color={BrandPalette.emerald} strokeWidth={2.3} />
+                  <AppText variant="caption" color={BrandPalette.deepForest} style={styles.percentText}>
+                    {formatMessage(t.assessment.dashboard.percentComplete, {
+                      percent: dashboardProgress.overallPercent,
+                    })}
+                  </AppText>
+                </View>
+                <AppText variant="subtitle" color={BrandPalette.primaryText} style={styles.heroTitle}>
+                  {t.assessment.dashboard.heroTitle}
                 </AppText>
-                <AppText variant="headingMd" color={Colors.white}>
-                  {formatMessage(t.assessment.dashboard.percentComplete, {
-                    percent: dashboardProgress.overallPercent,
-                  })}
-                </AppText>
-                <AppText variant="body" color="#E8F6F1">
+                <AppText variant="caption" color={Colors.textSecondary} style={styles.heroBody}>
                   {actionCopy.subtitle}
                 </AppText>
               </View>
+              {isExamNext ? (
+                <ExamProgressIllustration size={72} />
+              ) : (
+                <AssessmentJourneyIllustration size={72} />
+              )}
             </View>
 
-            <View style={styles.heroTrack}>
-              <Animated.View style={[styles.heroFill, progressFillStyle]} />
+            <View style={styles.progressTrack}>
+              <Animated.View style={[styles.progressFill, progressFillStyle]} />
             </View>
 
+            <View style={styles.heroCtaWrap}>
+              <PremiumActionButton
+                label={actionCopy.cta}
+                onPress={() => router.push(nextAction.route as never)}
+              />
+            </View>
+          </GlassPanel>
+
+          {/* Quick Actions (up to 4) */}
+          <View style={styles.quickGrid}>
+            {quickActions.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  onPress={item.onPress}
+                  style={({ pressed }) => [
+                    styles.quickCard,
+                    useTwoByTwo ? styles.quickCardHalf : styles.quickCardQuarter,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={styles.quickIconBox}>
+                    <Icon size={20} color={BrandPalette.emerald} strokeWidth={2.1} />
+                  </View>
+                  <AppText
+                    variant="bodyMedium"
+                    color={BrandPalette.primaryText}
+                    numberOfLines={1}
+                    style={styles.quickLabel}
+                  >
+                    {item.label}
+                  </AppText>
+                  <AppText variant="caption" color={Colors.textSecondary} numberOfLines={1}>
+                    {item.sub}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Latest Examination Result (if available) */}
+          {latestExamResult ? (
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push(nextAction.route as never)}
-              style={({ pressed }) => [styles.heroBtn, pressed && styles.pressed]}
+              onPress={() =>
+                router.push({
+                  pathname: '/(exam)/results',
+                  params: {
+                    sessionId: latestExamResult.examSessionId,
+                    returnTo: 'home',
+                  },
+                })
+              }
+              style={({ pressed }) => [styles.activityRow, pressed && styles.pressed]}
             >
-              <AppText variant="button" color={Colors.emerald}>
-                {actionCopy.cta}
+              <View style={styles.quickIconBox}>
+                <GraduationCap size={18} color={BrandPalette.emerald} strokeWidth={2.1} />
+              </View>
+              <View style={styles.flex1}>
+                <AppText variant="bodyMedium" color={BrandPalette.primaryText}>
+                  {t.examPrep.entry.title}
+                </AppText>
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {Math.round(latestExamResult.marksObtained)}/{Math.round(latestExamResult.maximumMarks)}
+                  {latestExamResult.isPracticeOnly ? ` · ${t.examResults.practiceTag}` : ''}
+                </AppText>
+              </View>
+              <AppText variant="caption" color={BrandPalette.emerald} style={styles.seeAllText}>
+                {t.examResults.viewResultCta}
               </AppText>
-              <ArrowRight size={18} color={Colors.emerald} strokeWidth={2.4} />
+              <ChevronRight size={18} color={Colors.textSecondary} />
             </Pressable>
-          </View>
+          ) : null}
 
-          {/* Your Progress (4 clickable module rows) */}
-          <View style={styles.section}>
-            <AppText variant="label" color={Colors.textPrimary}>
-              {t.assessment.dashboard.yourProgressTitle}
-            </AppText>
+          {/* Pending Registration / Genuine Recommendations */}
+          {!registration?.completedAt ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push(regRoute as never)}
+              style={({ pressed }) => [styles.activityRow, pressed && styles.pressed]}
+            >
+              <View style={styles.quickIconBox}>
+                <FileBadge size={18} color={BrandPalette.emerald} strokeWidth={2.1} />
+              </View>
+              <View style={styles.flex1}>
+                <AppText variant="bodyMedium" color={BrandPalette.primaryText}>
+                  {t.assessment.dashboard.documentsTab.manageRegistration}
+                </AppText>
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {t.registration.statuses.NOT_PROVIDED}
+                </AppText>
+              </View>
+              <ChevronRight size={18} color={Colors.textSecondary} />
+            </Pressable>
+          ) : null}
 
-            <View style={styles.groupCard}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(main)/profile')}
-                style={styles.moduleRow}
-              >
-                <View style={styles.moduleIcon}>
-                  <Store size={18} color={Colors.emerald} strokeWidth={2} />
-                </View>
-                <View style={styles.moduleText}>
-                  <AppText variant="bodyMedium" color={Colors.textPrimary}>
-                    {t.assessment.dashboard.modules.businessProfile}
-                  </AppText>
-                  <AppText variant="caption" color={Colors.emerald}>
-                    {dashboardProgress.isProfileComplete
-                      ? t.assessment.dashboard.moduleStatuses.completed
-                      : t.assessment.dashboard.moduleStatuses.inProgress}
-                  </AppText>
-                </View>
-                <ChevronRight size={18} color={Colors.textSecondary} />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(main)/documents')}
-                style={[styles.moduleRow, styles.rowBorder]}
-              >
-                <View style={styles.moduleIcon}>
-                  <FileBadge size={18} color={Colors.emerald} strokeWidth={2} />
-                </View>
-                <View style={styles.moduleText}>
-                  <AppText variant="bodyMedium" color={Colors.textPrimary}>
-                    {t.assessment.dashboard.modules.registrationDocs}
-                  </AppText>
-                  <AppText variant="caption" color={Colors.textSecondary}>
-                    {registration?.completedAt
-                      ? t.registration.statuses[registration.verificationStatus]
-                      : t.assessment.dashboard.moduleStatuses.notStarted}
-                  </AppText>
-                </View>
-                <ChevronRight size={18} color={Colors.textSecondary} />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  router.push(
-                    premisesProgress.completed > 0
-                      ? '/(premises)/photo-checklist'
-                      : '/(premises)/premises-introduction'
-                  )
-                }
-                style={[styles.moduleRow, styles.rowBorder]}
-              >
-                <View style={styles.moduleIcon}>
-                  <Camera size={18} color={Colors.emerald} strokeWidth={2} />
-                </View>
-                <View style={styles.moduleText}>
-                  <AppText variant="bodyMedium" color={Colors.textPrimary}>
-                    {t.assessment.dashboard.modules.premisesPhotos}
-                  </AppText>
-                  <AppText variant="caption" color={Colors.textSecondary}>
-                    {formatMessage(t.assessment.dashboard.moduleStatuses.photosCount, {
-                      captured: premisesProgress.capturedCount,
-                      total: premisesProgress.total,
-                    })}
-                  </AppText>
-                </View>
-                <ChevronRight size={18} color={Colors.textSecondary} />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(assessment)/questionnaire')}
-                style={[styles.moduleRow, styles.rowBorder]}
-              >
-                <View style={styles.moduleIcon}>
-                  <ClipboardCheck size={18} color={Colors.emerald} strokeWidth={2} />
-                </View>
-                <View style={styles.moduleText}>
-                  <AppText variant="bodyMedium" color={Colors.textPrimary}>
-                    {t.assessment.dashboard.modules.hygieneAssessment}
-                  </AppText>
-                  <AppText variant="caption" color={Colors.textSecondary}>
-                    {formatMessage(t.assessment.dashboard.moduleStatuses.questionsCount, {
-                      answered: assessmentProgress.answeredCount,
-                      total: assessmentProgress.totalApplicable,
-                    })}
-                  </AppText>
-                </View>
-                <ChevronRight size={18} color={Colors.textSecondary} />
-              </Pressable>
-            </View>
-          </View>
-
-          {/* Needs Attention (up to 3 actionable items) */}
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <AppText variant="label" color={Colors.textPrimary}>
-                {t.assessment.dashboard.needsAttentionTitle}
-              </AppText>
-              {recommendations.length > 0 ? (
+          {topRecommendations.length > 0 ? (
+            <View style={styles.recSection}>
+              <View style={styles.recHeader}>
+                <AppText variant="label" color={BrandPalette.primaryText}>
+                  {t.assessment.dashboard.assessmentTab.recommendationsCardTitle}
+                </AppText>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => router.push('/(assessment)/recommendations')}
                 >
-                  <AppText variant="caption" color={Colors.emerald}>
-                    {t.assessment.dashboard.viewAll}
+                  <AppText variant="caption" color={BrandPalette.emerald} style={styles.seeAllText}>
+                    {t.common.continue}
                   </AppText>
                 </Pressable>
-              ) : null}
-            </View>
-
-            {topRecommendations.length > 0 ? (
-              <View style={styles.groupCard}>
+              </View>
+              <GlassPanel borderRadius={22} padding={14} shadowStrength="soft">
                 {topRecommendations.map((rec, idx) => (
-                  <Pressable
+                  <View
                     key={rec.id}
-                    accessibilityRole="button"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/(assessment)/questionnaire',
-                        params: { questionId: rec.questionId },
-                      })
-                    }
-                    style={[styles.moduleRow, idx > 0 && styles.rowBorder]}
+                    style={[styles.recRow, idx > 0 && styles.recDivider]}
                   >
-                    <View style={styles.warnIcon}>
-                      <AlertCircle size={17} color={Colors.warningText} strokeWidth={2} />
-                    </View>
-                    <AppText
-                      variant="body"
-                      color={Colors.textPrimary}
-                      style={styles.flex1}
-                      numberOfLines={2}
-                    >
-                      {recTitlesMap[rec.id] ?? rec.id}
+                    <View style={styles.recDot} />
+                    <AppText variant="caption" color={BrandPalette.primaryText} style={styles.flex1}>
+                      {recTitlesMap[rec.id] ?? rec.questionId}
                     </AppText>
-                    <ChevronRight size={18} color={Colors.textSecondary} />
-                  </Pressable>
+                  </View>
                 ))}
-              </View>
-            ) : (
-              <View style={styles.subtleNotice}>
-                <AppText variant="caption" color={Colors.textSecondary}>
-                  {t.assessment.dashboard.noUrgentIssues}
-                </AppText>
-              </View>
-            )}
-          </View>
-
-          {/* Quick Actions */}
-          <View style={styles.section}>
-            <AppText variant="label" color={Colors.textPrimary}>
-              {t.assessment.dashboard.quickActionsTitle}
-            </AppText>
-            <View style={styles.quickGrid}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(main)/profile')}
-                style={styles.quickBtn}
-              >
-                <AppText variant="caption" color={Colors.textPrimary}>
-                  {t.assessment.dashboard.quickActions.editBusiness}
-                </AppText>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(main)/documents')}
-                style={styles.quickBtn}
-              >
-                <AppText variant="caption" color={Colors.textPrimary}>
-                  {t.assessment.dashboard.quickActions.manageDocs}
-                </AppText>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(premises)/photo-review')}
-                style={styles.quickBtn}
-              >
-                <AppText variant="caption" color={Colors.textPrimary}>
-                  {t.assessment.dashboard.quickActions.viewPhotos}
-                </AppText>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(assessment)/recommendations')}
-                style={styles.quickBtn}
-              >
-                <AppText variant="caption" color={Colors.textPrimary}>
-                  {t.assessment.dashboard.quickActions.reviewAssessment}
-                </AppText>
-              </Pressable>
+              </GlassPanel>
             </View>
-          </View>
+          ) : null}
         </View>
       </ScrollView>
+
+      <AccountMenuSheet
+        visible={accountMenuOpen}
+        onClose={() => setAccountMenuOpen(false)}
+        fullName={fullName}
+        businessName={businessName}
+        hasUnsyncedData={hasUnsyncedData}
+        labels={{
+          viewProfile: t.assessment.dashboard.tabs.profile,
+          editProfile: t.savedProfile.editSection,
+          changeLanguage: t.languageScreen.title,
+          logout: t.savedProfile.logoutDemo,
+          unsyncedWarning: t.examPlayer.offlineBanner,
+          close: t.common.cancel,
+        }}
+        onViewProfile={() => router.push('/(main)/profile')}
+        onEditProfile={() => {
+          startEditingSavedProfile('owner-profile');
+          router.push('/(onboarding)/owner-profile');
+        }}
+        onChangeLanguage={() => setLangModalOpen(true)}
+        onLogout={() => setLogoutDialogOpen(true)}
+      />
+
+      <LanguagePickerModal
+        visible={langModalOpen}
+        onClose={() => setLangModalOpen(false)}
+      />
+
+      <ConfirmationDialog
+        visible={logoutDialogOpen}
+        title={t.savedProfile.logoutDemo}
+        message={
+          hasUnsyncedData
+            ? t.examPlayer.offlineBanner
+            : t.savedProfile.deleteConfirmMessage
+        }
+        confirmLabel={t.savedProfile.logoutDemo}
+        cancelLabel={t.common.cancel}
+        onCancel={() => setLogoutDialogOpen(false)}
+        onConfirm={async () => {
+          setLogoutDialogOpen(false);
+          await logoutDemo();
+          router.replace('/(auth)/login');
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -385,9 +448,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.white,
   },
   scrollContent: {
-    paddingHorizontal: DimensionsToken.horizontalPadding,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.xxl,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 112,
   },
   innerMax: {
     width: '100%',
@@ -395,145 +458,183 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     gap: Spacing.lg,
   },
-  flex1: {
-    flex: 1,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.sm,
-    minHeight: 48,
+    gap: 12,
   },
   headerLeft: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs + 2,
   },
-  greetingText: {
-    flex: 1,
+  greetingSub: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+  },
+  greetingName: {
+    fontFamily: FontFamily.bold,
+    fontSize: 22,
+    lineHeight: 28,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.xs,
-  },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: Colors.emerald,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
   },
   identityStrip: {
-    gap: 2,
-  },
-  heroCard: {
-    borderRadius: Radii.cardLg,
-    backgroundColor: Colors.emerald,
-    padding: Spacing.lg,
-    gap: Spacing.md,
-  },
-  heroTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: 'rgba(248, 250, 249, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(20, 35, 30, 0.06)',
   },
-  heroTextCol: {
+  identityTextCol: {
     flex: 1,
     gap: 3,
   },
-  heroTrack: {
-    height: 8,
-    borderRadius: Radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-    overflow: 'hidden',
-  },
-  heroFill: {
-    height: '100%',
-    borderRadius: Radii.pill,
-    backgroundColor: Colors.white,
-  },
-  heroBtn: {
-    minHeight: 48,
-    borderRadius: Radii.button,
-    backgroundColor: Colors.white,
+  identityMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
-  pressed: {
-    opacity: 0.9,
+  catLabel: {
+    fontFamily: FontFamily.semiBold,
   },
-  section: {
-    gap: Spacing.xs + 2,
-  },
-  sectionHeader: {
+  locRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 3,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: 12,
   },
-  groupCard: {
-    borderRadius: Radii.card,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.white,
-    overflow: 'hidden',
+  heroTextCol: {
+    flex: 1,
+    gap: 6,
   },
-  moduleRow: {
+  percentPill: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm + 2,
-    minHeight: 60,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
   },
-  rowBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
+  percentText: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 11.5,
   },
-  moduleIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.softMint,
-    alignItems: 'center',
-    justifyContent: 'center',
+  heroTitle: {
+    fontFamily: FontFamily.bold,
+    fontSize: 18,
+    lineHeight: 24,
   },
-  warnIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: Colors.warningSurface,
-    alignItems: 'center',
-    justifyContent: 'center',
+  heroBody: {
+    lineHeight: 19,
   },
-  moduleText: {
-    flex: 1,
-    gap: 1,
+  progressTrack: {
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 35, 30, 0.07)',
+    overflow: 'hidden',
+    marginTop: 14,
   },
-  subtleNotice: {
-    borderRadius: Radii.md,
-    backgroundColor: Colors.surfaceSubtle,
-    padding: Spacing.md,
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: BrandPalette.emerald,
+  },
+  heroCtaWrap: {
+    marginTop: 16,
   },
   quickGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: Spacing.xs,
+    gap: 12,
   },
-  quickBtn: {
-    width: '48.5%',
-    minHeight: 48,
-    borderRadius: Radii.md,
+  quickCard: {
+    borderRadius: 22,
+    padding: 14,
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surfaceSubtle,
-    paddingHorizontal: Spacing.sm,
-    justifyContent: 'center',
+    borderColor: 'rgba(20, 35, 30, 0.07)',
+    shadowColor: '#10271F',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  quickCardHalf: {
+    width: '48%',
+    flexGrow: 1,
+  },
+  quickCardQuarter: {
+    flex: 1,
+  },
+  quickIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(16, 185, 129, 0.10)',
+  },
+  quickLabel: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 14,
+  },
+  activityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 20,
+    backgroundColor: Colors.white,
+    borderWidth: 1,
+    borderColor: 'rgba(20, 35, 30, 0.07)',
+  },
+  recSection: {
+    gap: 8,
+  },
+  recHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  seeAllText: {
+    fontFamily: FontFamily.semiBold,
+  },
+  recRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  recDivider: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(20, 35, 30, 0.06)',
+  },
+  recDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: BrandPalette.emerald,
+  },
+  flex1: {
+    flex: 1,
+  },
+  pressed: {
+    transform: [{ scale: 0.98 }],
+    opacity: 0.92,
   },
 });

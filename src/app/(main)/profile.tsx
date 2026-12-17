@@ -3,14 +3,17 @@ import { Camera, ChevronRight, FileBadge, LogOut, Pencil, Trash2 } from 'lucide-
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DocumentStatusBadge } from '@/components/documents/DocumentStatusBadge';
-import { ProfileCompleteIllustration } from '@/components/illustrations/ProfileCompleteIllustration';
+import { GlassPanel } from '@/components/glass/GlassPanel';
+import { ProfileIdentityIllustration } from '@/components/illustrations/dashboard/ProfileIdentityIllustration';
+import { getCandidateInitials } from '@/components/navigation/AccountAvatarButton';
+import { LanguageSwitcher } from '@/components/navigation/LanguageSwitcher';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog';
 import { ProfileSummarySections } from '@/components/ui/ProfileSummarySections';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
-import { Colors, Radii, Spacing } from '@/constants/tokens';
+import { BrandPalette, Colors, FontFamily, Radii, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
 import type { OnboardingStepKey } from '@/types/profile';
@@ -57,23 +60,47 @@ export default function SavedProfileScreen() {
 
   function handleOpenRegistration() {
     if (registration?.completedAt) {
-      router.push('/(registration)/registration-summary');
+      router.push({
+        pathname: '/(registration)/registration-summary',
+        params: { returnTo: 'profile' },
+      });
     } else if (registration?.lastStep) {
-      router.push(`/(registration)/${registration.lastStep}`);
+      router.push({
+        pathname: `/(registration)/${registration.lastStep}` as never,
+        params: { returnTo: 'profile' },
+      });
     } else {
-      router.push('/(registration)/registration-status');
+      router.push({
+        pathname: '/(registration)/registration-status',
+        params: { returnTo: 'profile' },
+      });
     }
   }
 
   function handleOpenPremises() {
     if (premisesAssessment?.lastStep === 'photo-checklist') {
-      router.push('/(premises)/photo-checklist');
+      router.push({
+        pathname: '/(premises)/photo-checklist',
+        params: { returnTo: 'profile' },
+      });
     } else if (premisesAssessment?.completedAt) {
-      router.push('/(premises)/photo-review');
+      router.push({
+        pathname: '/(premises)/photo-review',
+        params: { returnTo: 'profile' },
+      });
     } else {
-      router.push('/(premises)/premises-introduction');
+      router.push({
+        pathname: '/(premises)/premises-introduction',
+        params: { returnTo: 'profile' },
+      });
     }
   }
+
+  const roleLabel =
+    savedProfile.owner.role
+      ? t.ownerProfile.roles[savedProfile.owner.role]
+      : '';
+  const initials = getCandidateInitials(savedProfile.owner.fullName);
 
   return (
     <ScreenContainer
@@ -83,7 +110,43 @@ export default function SavedProfileScreen() {
         />
       }
     >
-      <ProfileCompleteIllustration />
+      <View style={styles.langRow}>
+        <LanguageSwitcher />
+      </View>
+      {/* Refined Identity Header */}
+      <GlassPanel borderRadius={24} padding={18} shadowStrength="soft">
+        <View style={styles.identityRow}>
+          <View style={styles.avatarCircle}>
+            <AppText variant="subtitle" color={BrandPalette.deepForest} style={styles.avatarText}>
+              {initials}
+            </AppText>
+          </View>
+          <View style={styles.identityInfo}>
+            <AppText variant="subtitle" color={BrandPalette.primaryText} numberOfLines={1}>
+              {savedProfile.owner.fullName}
+            </AppText>
+            {roleLabel ? (
+              <AppText variant="caption" color={BrandPalette.emerald} style={styles.roleText}>
+                {roleLabel}
+              </AppText>
+            ) : null}
+            <AppText variant="caption" color={Colors.textSecondary} numberOfLines={1}>
+              {savedProfile.business.businessName}
+            </AppText>
+          </View>
+          <ProfileIdentityIllustration size={56} />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => handleEditSection('owner-profile')}
+          style={({ pressed }) => [styles.editPill, pressed && styles.pressed]}
+        >
+          <Pencil size={14} color={BrandPalette.emerald} strokeWidth={2.2} />
+          <AppText variant="caption" color={BrandPalette.deepForest} style={styles.editPillText}>
+            {t.savedProfile.editSection}
+          </AppText>
+        </Pressable>
+      </GlassPanel>
 
       <Pressable
         accessibilityRole="button"
@@ -166,21 +229,76 @@ export default function SavedProfileScreen() {
         onCancel={() => setShowDeleteDialog(false)}
         onConfirm={() => void handleConfirmDelete()}
       />
+      <View style={styles.bottomSpacer} />
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  langRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  bottomSpacer: {
+    height: 84,
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  avatarCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(5, 150, 105, 0.25)',
+  },
+  avatarText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 16,
+  },
+  identityInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  roleText: {
+    fontFamily: FontFamily.semiBold,
+  },
+  editPill: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 185, 129, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(5, 150, 105, 0.2)',
+  },
+  editPillText: {
+    fontFamily: FontFamily.semiBold,
+  },
   regEntryCard: {
     borderRadius: Radii.card,
-    borderWidth: 1.5,
-    borderColor: Colors.emerald,
-    backgroundColor: Colors.softMint,
+    borderWidth: 1,
+    borderColor: 'rgba(20, 35, 30, 0.08)',
+    backgroundColor: Colors.white,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
+    shadowColor: '#10271F',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
   },
   pressed: {
     opacity: 0.88,
@@ -189,7 +307,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: Colors.white,
+    backgroundColor: 'rgba(16, 185, 129, 0.10)',
     alignItems: 'center',
     justifyContent: 'center',
   },

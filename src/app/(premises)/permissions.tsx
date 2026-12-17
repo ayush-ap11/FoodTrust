@@ -1,5 +1,6 @@
 import { useCameraPermissions } from 'expo-camera';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 import { CheckCircle2, Settings } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Linking, StyleSheet, View } from 'react-native';
@@ -18,6 +19,7 @@ import {
 } from '@/services/location/LocationService';
 
 export default function PremisesPermissionsScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
   const { t, updatePremisesAssessment } = useFoodTrust();
   const [cameraPerm, requestCameraPerm] = useCameraPermissions();
   const [locSnap, setLocSnap] = useState<LocationPermissionSnapshot>({
@@ -77,8 +79,13 @@ export default function PremisesPermissionsScreen() {
 
   async function handleContinue() {
     await updatePremisesAssessment((prev) => prev, 'photo-checklist');
-    router.replace('/(premises)/photo-checklist');
+    router.replace({
+      pathname: '/(premises)/photo-checklist',
+      params: { returnTo: params.returnTo ?? 'profile' },
+    });
   }
+
+  const returnRoute = getReturnTabRoute(normalizeReturnOrigin(params.returnTo, 'profile'));
 
   return (
     <ScreenContainer
@@ -94,7 +101,7 @@ export default function PremisesPermissionsScreen() {
         <BottomActionBar
           secondaryAction={{
             label: t.premises.checklist.saveExit,
-            onPress: () => router.replace('/(main)/profile'),
+            onPress: () => router.replace(returnRoute),
           }}
           primaryAction={{
             label:

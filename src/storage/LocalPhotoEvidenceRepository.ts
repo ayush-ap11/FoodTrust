@@ -1,8 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { awaitSafely } from '../utils/documentImport';
+import { awaitSafely, detectUriScheme } from '../utils/documentImport';
+import {
+  PhotoSaveError,
+  type PhotoStorageFsAdapter,
+  savePersistentPhotoFiles,
+} from '../utils/photoStorage';
 import type {
   PhotoCategoryId,
   PhotoEvidence,
@@ -39,44 +45,129 @@ export class LocalPhotoEvidenceRepository implements PhotoEvidenceRepository {
   }
 
   private async writeAllMeta(items: PhotoEvidence[]): Promise<void> {
-    await AsyncStorage.setItem(PHOTO_EVIDENCE_META_KEY, JSON.stringify(items));
+    try {
+      await AsyncStorage.setItem(PHOTO_EVIDENCE_META_KEY, JSON.stringify(items));
+    } catch (err) {
+      throw new PhotoSaveError(
+        'metadata_save_failed',
+        'write_metadata',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
 
   private getEvidenceDir(profileId: string, assessmentId: string): Directory {
-    const dir = new Directory(
+    return new Directory(
       Paths.document,
-      'foodtrust_evidence',
+      'foodtrust',
+      'premises',
       sanitizeSegment(profileId),
       sanitizeSegment(assessmentId)
     );
-    if (!dir.exists) {
-      dir.create({ intermediates: true, idempotent: true });
-    }
-    return dir;
+  }
+
+  private createFsAdapter(): PhotoStorageFsAdapter {
+    return {
+      getFileInfo: async (uri: string) => {
+        const scheme = detectUriScheme(uri);
+        if (scheme === 'file') {
+          try {
+            const f = new File(uri);
+            if (f.exists) {
+              return { exists: true, sizeBytes: f.size ?? null };
+            }
+          } catch {
+            // Fallback to legacy getInfoAsync
+          }
+        }
+        const info = await LegacyFileSystem.getInfoAsync(uri);
+        return {
+          exists: info.exists,
+          sizeBytes:
+            'size' in info && typeof info.size === 'number' ? info.size : null,
+        };
+      },
+      readBytes: async (uri: string, maxBytes?: number) => {
+        try {
+          const f = new File(uri);
+          if (typeof maxBytes === 'number') {
+            const handle = f.open();
+            try {
+              return await awaitSafely(
+                handle.readBytes(maxBytes) as unknown as Uint8Array
+              );
+            } finally {
+              handle.close();
+            }
+          }
+          return await awaitSafely(f.bytes());
+        } catch {
+          const res = await fetch(uri);
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const buf = await res.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          return typeof maxBytes === 'number' ? bytes.slice(0, maxBytes) : bytes;
+        }
+      },
+      ensureDir: async (dirUri: string) => {
+        const dir = new Directory(dirUri);
+        if (!dir.exists) {
+          await awaitSafely(
+            dir.create({ intermediates: true, idempotent: true }) as unknown as void
+          );
+        }
+      },
+      copyFile: async (sourceUri: string, targetUri: string) => {
+        const scheme = detectUriScheme(sourceUri);
+        if (scheme === 'content') {
+          await LegacyFileSystem.copyAsync({
+            from: sourceUri,
+            to: targetUri,
+          });
+          return;
+        }
+        try {
+          const sourceFile = new File(sourceUri);
+          const targetFile = new File(targetUri);
+          await awaitSafely(sourceFile.copy(targetFile) as unknown as void);
+        } catch {
+          await LegacyFileSystem.copyAsync({
+            from: sourceUri,
+            to: targetUri,
+          });
+        }
+      },
+      writeBytes: async (targetUri: string, bytes: Uint8Array) => {
+        const targetFile = new File(targetUri);
+        targetFile.create({ intermediates: true, overwrite: true });
+        targetFile.write(bytes);
+      },
+      deleteFile: async (targetUri: string) => {
+        const targetFile = new File(targetUri);
+        if (targetFile.exists) {
+          await awaitSafely(targetFile.delete() as unknown as void);
+        }
+      },
+    };
   }
 
   public async savePhoto(input: SavePhotoInput): Promise<PhotoEvidence> {
-    const sourceMain = new File(input.tempMainUri);
-    const sourceThumb = new File(input.tempThumbUri);
-    if (!sourceMain.exists || (sourceMain.size ?? 0) <= 0) {
-      throw new Error('corrupted_image');
-    }
-
     const uuid = Crypto.randomUUID();
     const targetDir = this.getEvidenceDir(input.profileId, input.assessmentId);
     const targetMain = new File(targetDir, `ev_${uuid}.jpg`);
     const targetThumb = new File(targetDir, `thumb_${uuid}.jpg`);
 
-    await awaitSafely(sourceMain.copy(targetMain) as unknown as void);
-    if (sourceThumb.exists) {
-      await awaitSafely(sourceThumb.copy(targetThumb) as unknown as void);
-    } else {
-      await awaitSafely(sourceMain.copy(targetThumb) as unknown as void);
-    }
-
-    if (!targetMain.exists || (targetMain.size ?? 0) <= 0) {
-      throw new Error('storage_write_failed');
-    }
+    const fs = this.createFsAdapter();
+    const { mainSizeBytes } = await savePersistentPhotoFiles({
+      sourceMainUri: input.tempMainUri,
+      sourceThumbUri: input.tempThumbUri,
+      targetDirUri: targetDir.uri,
+      targetMainUri: targetMain.uri,
+      targetThumbUri: targetThumb.uri,
+      fs,
+    });
 
     const all = await this.readAllMeta();
     const isDuplicateHash = all.some(
@@ -108,7 +199,7 @@ export class LocalPhotoEvidenceRepository implements PhotoEvidenceRepository {
       isStaleLocation: input.location.isStaleLocation,
       width: input.width,
       height: input.height,
-      fileSize: targetMain.size ?? input.fileSize,
+      fileSize: mainSizeBytes > 0 ? mainSizeBytes : input.fileSize,
       mimeType: 'image/jpeg',
       sha256: input.sha256,
       evidenceStatus: isDuplicateHash ? 'DUPLICATE_FLAGGED' : 'SAVED_LOCALLY',
@@ -120,12 +211,18 @@ export class LocalPhotoEvidenceRepository implements PhotoEvidenceRepository {
     all.push(record);
     await this.writeAllMeta(all);
 
-    // Clean up temporary camera cache files
-    try {
-      if (sourceMain.exists) sourceMain.delete();
-      if (sourceThumb.exists) sourceThumb.delete();
-    } catch {
-      // Ignore temp cleanup errors
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.info('[PhotoImport] Local metadata saved');
+    }
+
+    // Clean up temporary camera cache files only after persistent copy + metadata save succeed
+    for (const tempUri of [input.tempMainUri, input.tempThumbUri]) {
+      if (!tempUri) continue;
+      try {
+        await fs.deleteFile?.(tempUri);
+      } catch {
+        // Ignore temp cleanup errors
+      }
     }
 
     return record;

@@ -166,3 +166,15 @@ export {
   type StorageValidationErrorCode,
 } from './storage';
 export type { SupabaseHealthReport, SupabaseHealthState } from './types';
+export {
+  checkExamEligibility,
+  evaluateExamSession,
+  getExamProgress,
+  getExamResult,
+  getExamSession,
+  prepareExamSession,
+  recordExamIntegrityEvents,
+  saveExamResponse,
+  startExamSession,
+  submitExamSession,
+} from './examSessionRepository';

@@ -1,0 +1,21 @@
+# Exclude dependencies and generated native/build artifacts
+node_modules/
+.expo/
+dist/
+web-build/
+.tmp-test/
+.tmp-android-export/
+/android
+/ios
+
+# Exclude private environment & database credential files
+.env*.local
+.env.db
+.env.db.*
+
+# Exclude SQL migrations, answer-key seeds, internal bank generators, and tests
+supabase/
+backend/
+scripts/
+src/__tests__/
+*.log

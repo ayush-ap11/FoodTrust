@@ -1,4 +1,3 @@
-import { Check } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
@@ -7,12 +6,12 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Colors, Motion, Radii, Spacing } from '@/constants/tokens';
+import { BrandPalette, Colors, FontFamily, Spacing } from '@/constants/tokens';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { AppText } from './AppText';
 
 export interface ProgressIndicatorProps {
-  currentStep: number; // 1-based
+  currentStep: number;
   totalSteps: number;
   label: string;
 }
@@ -26,7 +25,9 @@ export function ProgressIndicator({
   const [trackWidth, setTrackWidth] = useState(0);
 
   const safeTotal = Math.max(1, totalSteps);
-  const progress = Math.max(0, Math.min(1, currentStep / safeTotal));
+  const clampedStep = Math.max(0, Math.min(safeTotal, currentStep));
+  const progress = Math.max(0, Math.min(1, clampedStep / safeTotal));
+  const percent = Math.round(progress * 100);
   const animatedWidth = useSharedValue(0);
 
   useEffect(() => {
@@ -36,7 +37,7 @@ export function ProgressIndicator({
       animatedWidth.value = target;
     } else {
       animatedWidth.value = withTiming(target, {
-        duration: Motion.progress,
+        duration: 240,
         easing: Easing.out(Easing.cubic),
       });
     }
@@ -47,32 +48,28 @@ export function ProgressIndicator({
   }));
 
   return (
-    <View style={styles.container} accessible accessibilityLabel={label}>
+    <View
+      style={styles.container}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+      accessibilityValue={{ min: 0, max: safeTotal, now: clampedStep }}
+    >
       <View style={styles.labelRow}>
-        <AppText variant="caption" color={Colors.textSecondary}>
+        <AppText
+          variant="caption"
+          color={Colors.textSecondary}
+          style={styles.labelText}
+        >
           {label}
         </AppText>
-        <View style={styles.dotsRow}>
-          {Array.from({ length: safeTotal }, (_, i) => {
-            const stepNum = i + 1;
-            const isCompleted = stepNum < currentStep;
-            const isCurrent = stepNum === currentStep;
-            return (
-              <View
-                key={stepNum}
-                style={[
-                  styles.stepDot,
-                  isCompleted && styles.stepDotDone,
-                  isCurrent && styles.stepDotCurrent,
-                ]}
-              >
-                {isCompleted ? (
-                  <Check size={9} color={Colors.white} strokeWidth={3} />
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
+        <AppText
+          variant="caption"
+          color={BrandPalette.deepForest}
+          style={styles.percentText}
+        >
+          {percent}%
+        </AppText>
       </View>
 
       <View
@@ -93,41 +90,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  labelText: {
+    flex: 1,
+    fontFamily: FontFamily.medium,
   },
-  stepDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: 1.5,
-    borderColor: Colors.borderStrong,
-    backgroundColor: Colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepDotDone: {
-    backgroundColor: Colors.emerald,
-    borderColor: Colors.emerald,
-  },
-  stepDotCurrent: {
-    borderColor: Colors.forestGreen,
-    borderWidth: 2.5,
+  percentText: {
+    fontFamily: FontFamily.semiBold,
+    fontVariant: ['tabular-nums'],
   },
   track: {
-    height: 6,
-    borderRadius: Radii.pill,
-    backgroundColor: Colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 35, 30, 0.08)',
     overflow: 'hidden',
   },
   fill: {
     height: '100%',
-    borderRadius: Radii.pill,
-    backgroundColor: Colors.emerald,
+    borderRadius: 999,
+    backgroundColor: BrandPalette.emerald,
   },
 });

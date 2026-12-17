@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AlertTriangle, RefreshCw, Trash2, X } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import {
@@ -22,8 +22,12 @@ import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { photoEvidenceRepository } from '@/storage/LocalPhotoEvidenceRepository';
 import type { PhotoEvidence } from '@/types/premises';
 import { formatIstDateTime } from '@/utils/locationHelpers';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 export default function PhotoReviewScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'profile');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
     premisesPhotos,
@@ -86,7 +90,7 @@ export default function PhotoReviewScreen() {
       }),
       'premises-summary'
     );
-    router.replace('/(main)/profile');
+    router.replace(returnRoute);
   }
 
   const rows: PhotoEvidence[][] = [];

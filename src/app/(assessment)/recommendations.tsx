@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AlertCircle, Camera, ChevronRight, Info } from 'lucide-react-native';
 import React, { useCallback } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
@@ -9,6 +9,7 @@ import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { Colors, Radii, Spacing } from '@/constants/tokens';
 import type { RecommendationGroup } from '@/features/assessment/types/assessment';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 const GROUP_ORDER: RecommendationGroup[] = [
   'needs_attention',
@@ -17,6 +18,9 @@ const GROUP_ORDER: RecommendationGroup[] = [
 ];
 
 export default function RecommendationsScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'home');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const { t, recommendations } = useFoodTrust();
 
   useFocusEffect(
@@ -45,7 +49,7 @@ export default function RecommendationsScreen() {
         <BottomActionBar
           primaryAction={{
             label: t.assessment.ui.continueDashboard,
-            onPress: () => router.replace('/(main)/home'),
+            onPress: () => router.replace(returnRoute),
           }}
         />
       }

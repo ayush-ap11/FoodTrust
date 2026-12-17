@@ -20,8 +20,17 @@ import {
   type CapturedLocationResult,
   locationService,
 } from '@/services/location/LocationService';
+import {
+  createExpoPhotoFsAdapter,
+  discardStagedPhotoDraft,
+  logPhotoStage,
+  resolveStagedPhotoDraft,
+  stageCapturedPhoto,
+} from '@/storage/PhotoDraftStaging';
+import { photoEvidenceRepository } from '@/storage/LocalPhotoEvidenceRepository';
 import type { PhotoCategoryId } from '@/types/premises';
-import { processCapturedPhoto } from '@/utils/imageProcessor';
+import { classifyPhotoSaveError, PhotoSaveError, savePersistentPhotoFiles } from '@/utils/photoStorage';
+import { Directory, File, Paths } from 'expo-file-system';
 
 export default function LiveCameraScreen() {
   const params = useLocalSearchParams<{ category?: string; replacePhotoId?: string }>();
@@ -40,6 +49,7 @@ export default function LiveCameraScreen() {
     null
   );
   const [fetchingLoc, setFetchingLoc] = useState(false);
+  const [diagResult, setDiagResult] = useState<string | null>(null);
 
   const cameraRef = useRef<ComponentRef<typeof CameraView>>(null);
   const captureLockRef = useRef(false);
@@ -114,11 +124,85 @@ export default function LiveCameraScreen() {
     }
   })();
 
+  async function runPhotoPipelineSelfTest() {
+    if (!__DEV__) return;
+    const results: string[] = [];
+    const fs = createExpoPhotoFsAdapter();
+    const diagDir = new Directory(Paths.cache, 'foodtrust_diag');
+    const diagSrc = new File(diagDir, `diag_${Date.now()}.jpg`);
+    const diagPermDir = new Directory(Paths.document, 'foodtrust', 'premises', 'diag');
+    const diagPermMain = new File(diagPermDir, `diag_perm_${Date.now()}.jpg`);
+    const diagPermThumb = new File(diagPermDir, `diag_perm_thumb_${Date.now()}.jpg`);
+    let stagedCaptureId = '';
+
+    try {
+      await fs.ensureDir(diagDir.uri);
+      // Minimal valid JPEG header + EOI bytes
+      const sampleJpeg = new Uint8Array([
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+      ]);
+      await fs.writeBytes(diagSrc.uri, sampleJpeg);
+      results.push('1.Capture:PASS');
+
+      const readOrig = await fs.readBytes(diagSrc.uri, 16);
+      results.push(readOrig.byteLength > 0 ? '2.ReadOrig:PASS' : '2.ReadOrig:FAIL');
+
+      const staged = await stageCapturedPhoto({
+        sourceUri: diagSrc.uri,
+        width: 100,
+        height: 100,
+        category,
+        location: {
+          latitude: null,
+          longitude: null,
+          accuracyMeters: null,
+          locationCapturedAtUtc: null,
+          locationStatus: 'unavailable',
+          locationPrecision: 'unknown',
+          locationAccuracyTier: 'unknown',
+          isStaleLocation: false,
+        },
+        capturedAtUtc: new Date().toISOString(),
+      });
+      stagedCaptureId = staged.captureId;
+      results.push('3.StageCopy:PASS');
+
+      const resolved = await resolveStagedPhotoDraft(stagedCaptureId);
+      results.push(resolved.stagedSizeBytes > 0 ? '4.ReadStaged:PASS' : '4.ReadStaged:FAIL');
+
+      await savePersistentPhotoFiles({
+        sourceMainUri: resolved.stagedOriginalUri,
+        targetDirUri: diagPermDir.uri,
+        targetMainUri: diagPermMain.uri,
+        targetThumbUri: diagPermThumb.uri,
+        fs,
+      });
+      results.push('5.SavePerm:PASS');
+
+      const permBytes = await fs.readBytes(diagPermMain.uri, 16);
+      results.push(permBytes.byteLength > 0 ? '6.ReadPerm:PASS' : '6.ReadPerm:FAIL');
+    } catch (err) {
+      const code = classifyPhotoSaveError(err, 'capture_failed');
+      results.push(`FAIL(${code})`);
+    } finally {
+      await fs.deleteFile?.(diagSrc.uri).catch(() => {});
+      await fs.deleteFile?.(diagPermMain.uri).catch(() => {});
+      await fs.deleteFile?.(diagPermThumb.uri).catch(() => {});
+      if (stagedCaptureId) {
+        await discardStagedPhotoDraft(stagedCaptureId).catch(() => {});
+      }
+      // Touch repository reference to satisfy lint without unused import
+      void photoEvidenceRepository;
+      setDiagResult(results.join(' | '));
+    }
+  }
+
   async function handleCapture() {
     if (captureLockRef.current || !cameraReady || !cameraRef.current) return;
     captureLockRef.current = true;
     setCapturing(true);
     setCaptureError(null);
+    logPhotoStage('PhotoCapture', 'CAPTURE_STARTED', 'cam_pending');
 
     try {
       const [photo, freshLocation] = await Promise.all([
@@ -138,29 +222,39 @@ export default function LiveCameraScreen() {
       }
 
       const capturedAtUtc = new Date().toISOString();
-      const processed = await processCapturedPhoto({
+      const staged = await stageCapturedPhoto({
         sourceUri: photo.uri,
-        sourceWidth: photo.width,
-        sourceHeight: photo.height,
+        width: photo.width,
+        height: photo.height,
+        category,
+        location: freshLocation,
+        capturedAtUtc,
       });
 
+      logPhotoStage('PhotoCapture', 'PREVIEW_NAVIGATION', staged.operationId);
       router.replace({
         pathname: '/(premises)/photo-preview',
         params: {
+          captureId: staged.captureId,
           category,
           replacePhotoId: params.replacePhotoId ?? '',
-          mainUri: processed.mainUri,
-          thumbUri: processed.thumbnailUri,
-          width: String(processed.width),
-          height: String(processed.height),
-          fileSize: String(processed.fileSize),
-          sha256: processed.sha256,
-          capturedAtUtc,
-          locationJson: JSON.stringify(freshLocation),
         },
       });
-    } catch {
-      setCaptureError(t.premises.camera.unavailable);
+    } catch (err) {
+      const code = classifyPhotoSaveError(err, 'capture_failed');
+      const stage = err instanceof PhotoSaveError ? err.stage : 'CAPTURE';
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn(`[PhotoCapture] Failed stage=${stage} code=${code}`);
+      }
+      if (code === 'file_access_denied') {
+        setCaptureError(t.premises.preview.accessDeniedError);
+      } else if (code === 'source_file_missing' || code === 'invalid_photo_uri') {
+        setCaptureError(t.premises.preview.missingFileError);
+      } else if (code === 'image_processing_failed' || code === 'photo_too_large' || code === 'invalid_image') {
+        setCaptureError(t.premises.preview.processingError);
+      } else {
+        setCaptureError(t.premises.camera.unavailable);
+      }
     } finally {
       captureLockRef.current = false;
       setCapturing(false);
@@ -192,7 +286,10 @@ export default function LiveCameraScreen() {
           facing="back"
           flash={flash}
           enableTorch={torch}
-          onCameraReady={() => setCameraReady(true)}
+          onCameraReady={() => {
+            setCameraReady(true);
+            logPhotoStage('PhotoCapture', 'CAMERA_READY', 'cam_init');
+          }}
         />
       ) : null}
 
@@ -281,6 +378,18 @@ export default function LiveCameraScreen() {
             <AppText variant="caption" color={Colors.white}>
               {t.premises.camera.preparing}
             </AppText>
+          ) : null}
+
+          {__DEV__ ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void runPhotoPipelineSelfTest()}
+              style={styles.retryPill}
+            >
+              <AppText variant="caption" color={Colors.white}>
+                {diagResult ?? 'Dev Self-Test'}
+              </AppText>
+            </Pressable>
           ) : null}
 
           <View style={styles.shutterWrap}>

@@ -1,5 +1,5 @@
 import { useCameraPermissions } from 'expo-camera';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Camera, ShieldAlert } from 'lucide-react-native';
 import React, { useCallback } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
@@ -11,8 +11,12 @@ import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { Colors, Radii, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 export default function PremisesIntroductionScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'profile');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
     premisesRequirements,
@@ -24,19 +28,25 @@ export default function PremisesIntroductionScreen() {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/(main)/profile');
+        router.replace(returnRoute);
         return true;
       });
       return () => sub.remove();
-    }, [])
+    }, [returnRoute])
   );
 
   async function handleStart() {
     await updatePremisesAssessment((prev) => prev, 'premises-introduction');
     if (cameraPermission?.granted) {
-      router.push('/(premises)/photo-checklist');
+      router.push({
+        pathname: '/(premises)/photo-checklist',
+        params: { returnTo: returnOrigin },
+      });
     } else {
-      router.push('/(premises)/permissions');
+      router.push({
+        pathname: '/(premises)/permissions',
+        params: { returnTo: returnOrigin },
+      });
     }
   }
 
@@ -49,7 +59,7 @@ export default function PremisesIntroductionScreen() {
           title={t.premises.intro.title}
           subtitle={t.premises.intro.subtitle}
           backLabel={t.common.back}
-          onBack={() => router.replace('/(main)/profile')}
+          onBack={() => router.replace(returnRoute)}
         />
       }
       footer={
@@ -58,7 +68,11 @@ export default function PremisesIntroductionScreen() {
             hasStarted
               ? {
                   label: t.premises.intro.reviewCta,
-                  onPress: () => router.push('/(premises)/photo-review'),
+                  onPress: () =>
+                    router.push({
+                      pathname: '/(premises)/photo-review',
+                      params: { returnTo: returnOrigin },
+                    }),
                 }
               : undefined
           }

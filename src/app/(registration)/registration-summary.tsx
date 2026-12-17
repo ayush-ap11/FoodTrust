@@ -1,4 +1,5 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 import { Pencil, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
@@ -15,6 +16,9 @@ import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { maskIdentifier } from '@/utils/registrationValidation';
 
 export default function RegistrationSummaryScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'profile');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const { t, savedProfile, registration, deleteRegistrationAndDocs } = useFoodTrust();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -22,11 +26,11 @@ export default function RegistrationSummaryScreen() {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/(main)/profile');
+        router.replace(returnRoute);
         return true;
       });
       return () => sub.remove();
-    }, [])
+    }, [returnRoute])
   );
 
   if (!registration) {
@@ -59,7 +63,7 @@ export default function RegistrationSummaryScreen() {
     try {
       await deleteRegistrationAndDocs();
       setConfirmRemove(false);
-      router.replace('/(main)/profile');
+      router.replace(returnRoute);
     } finally {
       setRemoving(false);
     }
@@ -72,7 +76,7 @@ export default function RegistrationSummaryScreen() {
           title={t.registration.reviewScreen.savedTitle}
           subtitle={t.registration.reviewScreen.savedSubtitle}
           backLabel={t.common.back}
-          onBack={() => router.replace('/(main)/profile')}
+          onBack={() => router.replace(returnRoute)}
         />
       }
     >
@@ -155,20 +159,30 @@ export default function RegistrationSummaryScreen() {
       <View style={styles.actions}>
         <AppButton
           label={t.premises.entryButton}
-          onPress={() => router.replace('/(premises)/premises-introduction')}
+          onPress={() =>
+            router.replace({
+              pathname: '/(premises)/premises-introduction',
+              params: { returnTo: returnOrigin },
+            })
+          }
         />
 
         <AppButton
           label={t.registration.reviewScreen.backToProfile}
           variant="outline"
-          onPress={() => router.replace('/(main)/profile')}
+          onPress={() => router.replace(returnRoute)}
         />
 
         <AppButton
           label={t.common.edit}
           variant="outline"
           leftIcon={<Pencil size={16} color={Colors.emerald} strokeWidth={2.2} />}
-          onPress={() => router.push('/(registration)/registration-status')}
+          onPress={() =>
+            router.push({
+              pathname: '/(registration)/registration-status',
+              params: { returnTo: returnOrigin },
+            })
+          }
         />
 
         <AppButton

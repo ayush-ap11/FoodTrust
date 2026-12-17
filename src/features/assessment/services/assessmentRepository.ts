@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ASSESSMENT_SESSION_KEY } from '../../../storage/keys';
 import type { FoodTrustProfile } from '../../../types/profile';
-import { getApplicableQuestions } from '../engine/applicabilityEngine';
+import { selectEssentialQuestions } from '../engine/applicabilityEngine';
 import type { AssessmentSession, QuestionAnswer } from '../types/assessment';
 
 export const ASSESSMENT_SCHEMA_VERSION = 1;
@@ -12,7 +12,7 @@ export function createEmptyAssessmentSession(
 ): AssessmentSession {
   const pid = profile?.id ?? 'default';
   const now = new Date().toISOString();
-  const applicable = getApplicableQuestions(profile, {}).map((q) => q.id);
+  const applicable = selectEssentialQuestions(profile, {}).map((q) => q.id);
 
   return {
     schemaVersion: ASSESSMENT_SCHEMA_VERSION,
@@ -42,7 +42,13 @@ export function sanitizeAssessmentSession(
 
   const answers: Record<string, QuestionAnswer> =
     obj.answers && typeof obj.answers === 'object' ? obj.answers : {};
-  const applicableIds = getApplicableQuestions(profile, answers).map((q) => q.id);
+  const preserveHistorical =
+    obj.status === 'COMPLETED' &&
+    Array.isArray(obj.applicableQuestionIds) &&
+    obj.applicableQuestionIds.length > 0;
+  const applicableIds = preserveHistorical
+    ? obj.applicableQuestionIds!
+    : selectEssentialQuestions(profile, answers).map((q) => q.id);
 
   return {
     ...base,

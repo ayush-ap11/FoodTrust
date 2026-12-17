@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { PremisesIllustration } from '@/components/illustrations/PremisesIllustration';
@@ -8,8 +8,12 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { Colors, Radii, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 export default function AssessmentCompletionScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'home');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
     assessmentProgress,
@@ -20,11 +24,11 @@ export default function AssessmentCompletionScreen() {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/(main)/home');
+        router.replace(returnRoute);
         return true;
       });
       return () => sub.remove();
-    }, [])
+    }, [returnRoute])
   );
 
   return (
@@ -81,17 +85,27 @@ export default function AssessmentCompletionScreen() {
       <View style={styles.actions}>
         <AppButton
           label={t.assessment.ui.continueDashboard}
-          onPress={() => router.replace('/(main)/home')}
+          onPress={() => router.replace(returnRoute)}
         />
         <AppButton
           label={t.assessment.ui.viewImprovements}
           variant="outline"
-          onPress={() => router.push('/(assessment)/recommendations')}
+          onPress={() =>
+            router.push({
+              pathname: '/(assessment)/recommendations',
+              params: { returnTo: returnOrigin },
+            })
+          }
         />
         <AppButton
           label={t.assessment.ui.reviewAnswers}
           variant="ghost"
-          onPress={() => router.push('/(assessment)/questionnaire')}
+          onPress={() =>
+            router.push({
+              pathname: '/(assessment)/questionnaire',
+              params: { returnTo: returnOrigin },
+            })
+          }
         />
       </View>
     </ScreenContainer>

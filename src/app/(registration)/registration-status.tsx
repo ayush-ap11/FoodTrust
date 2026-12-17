@@ -1,4 +1,5 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 import {
   Award,
   Building2,
@@ -49,6 +50,9 @@ function renderRegIcon(type: RegistrationType, selected: boolean) {
 }
 
 export default function RegistrationStatusScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'profile');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const { t, savedProfile, registration, ensureRegistrationRecord, updateRegistration } =
     useFoodTrust();
 
@@ -58,11 +62,11 @@ export default function RegistrationStatusScreen() {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/(main)/profile');
+        router.replace(returnRoute);
         return true;
       });
       return () => sub.remove();
-    }, [])
+    }, [returnRoute])
   );
 
   async function handleSelect(type: RegistrationType) {
@@ -104,7 +108,7 @@ export default function RegistrationStatusScreen() {
           title={t.registration.statusScreen.title}
           subtitle={t.registration.statusScreen.subtitle}
           backLabel={t.common.back}
-          onBack={() => router.replace('/(main)/profile')}
+          onBack={() => router.replace(returnRoute)}
         />
       }
       footer={

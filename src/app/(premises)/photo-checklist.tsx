@@ -1,6 +1,6 @@
 import { useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Camera, ChevronRight, MoreHorizontal } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import { BackHandler, Modal, Pressable, StyleSheet, View } from 'react-native';
@@ -16,8 +16,12 @@ import { Colors, Radii, Shadows, Spacing } from '@/constants/tokens';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
 import type { PhotoCategoryId, PhotoRequirementDefinition } from '@/types/premises';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 export default function PhotoChecklistScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'profile');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
     premisesAssessment,
@@ -44,16 +48,19 @@ export default function PhotoChecklistScreen() {
     useCallback(() => {
       void updatePremisesAssessment((prev) => prev, 'photo-checklist');
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/(main)/profile');
+        router.replace(returnRoute);
         return true;
       });
       return () => sub.remove();
-    }, [updatePremisesAssessment])
+    }, [returnRoute, updatePremisesAssessment])
   );
 
   function openCameraFor(category: PhotoCategoryId) {
     if (!cameraPerm?.granted) {
-      router.push('/(premises)/permissions');
+      router.push({
+        pathname: '/(premises)/permissions',
+        params: { returnTo: returnOrigin },
+      });
       return;
     }
     router.push({
@@ -82,18 +89,22 @@ export default function PhotoChecklistScreen() {
         <ScreenHeader
           title={t.premises.checklist.title}
           backLabel={t.common.back}
-          onBack={() => router.replace('/(main)/profile')}
+          onBack={() => router.replace(returnRoute)}
         />
       }
       footer={
         <BottomActionBar
           secondaryAction={{
             label: t.premises.checklist.saveExit,
-            onPress: () => router.replace('/(main)/profile'),
+            onPress: () => router.replace(returnRoute),
           }}
           primaryAction={{
             label: t.premises.checklist.reviewSummary,
-            onPress: () => router.push('/(premises)/photo-review'),
+            onPress: () =>
+              router.push({
+                pathname: '/(premises)/photo-review',
+                params: { returnTo: returnOrigin },
+              }),
           }}
         />
       }

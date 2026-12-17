@@ -20,6 +20,7 @@ import { findLinkedPhotosForQuestion } from '@/features/assessment/services/evid
 import { Choices } from '@/features/foodtrustUI/ui';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
+import { getReturnTabRoute, normalizeReturnOrigin } from '@/utils/navigation';
 
 function lightTick() {
   if (Platform.OS === 'web') return;
@@ -27,7 +28,9 @@ function lightTick() {
 }
 
 export default function HygieneQuestionnaireScreen() {
-  const params = useLocalSearchParams<{ questionId?: string }>();
+  const params = useLocalSearchParams<{ questionId?: string; returnTo?: string }>();
+  const returnOrigin = normalizeReturnOrigin(params.returnTo, 'home');
+  const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
     assessmentSession,
@@ -61,9 +64,9 @@ export default function HygieneQuestionnaireScreen() {
       setIndex(prevIdx);
       void setAssessmentIndex(prevIdx);
     } else {
-      router.replace('/(main)/home');
+      router.replace(returnRoute);
     }
-  }, [safeIndex, setAssessmentIndex]);
+  }, [returnRoute, safeIndex, setAssessmentIndex]);
 
   useFocusEffect(
     useCallback(() => {
@@ -82,14 +85,14 @@ export default function HygieneQuestionnaireScreen() {
           <ScreenHeader
             title={t.assessment.ui.title}
             backLabel={t.common.back}
-            onBack={() => router.replace('/(main)/home')}
+            onBack={() => router.replace(returnRoute)}
           />
         }
         footer={
           <BottomActionBar
             primaryAction={{
               label: t.assessment.ui.continueDashboard,
-              onPress: () => router.replace('/(main)/home'),
+              onPress: () => router.replace(returnRoute),
             }}
           />
         }
@@ -144,7 +147,10 @@ export default function HygieneQuestionnaireScreen() {
       await setAssessmentIndex(nextIdx);
     } else {
       await completeHygieneAssessment();
-      router.replace('/(assessment)/completion');
+      router.replace({
+        pathname: '/(assessment)/completion',
+        params: { returnTo: returnOrigin },
+      });
     }
   }
 
@@ -161,7 +167,7 @@ export default function HygieneQuestionnaireScreen() {
         <BottomActionBar
           secondaryAction={{
             label: t.assessment.ui.saveExit,
-            onPress: () => router.replace('/(main)/home'),
+            onPress: () => router.replace(returnRoute),
           }}
           primaryAction={{
             label: t.common.continue,
