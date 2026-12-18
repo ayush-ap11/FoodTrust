@@ -19,7 +19,6 @@ export default function PremisesIntroductionScreen() {
   const returnRoute = getReturnTabRoute(returnOrigin);
   const {
     t,
-    premisesRequirements,
     premisesProgress,
     updatePremisesAssessment,
   } = useFoodTrust();
@@ -91,7 +90,7 @@ export default function PremisesIntroductionScreen() {
         <Camera size={18} color={Colors.emerald} strokeWidth={2.2} />
         <AppText variant="bodyMedium" color={Colors.textPrimary}>
           {formatMessage(t.premises.intro.countSummary, {
-            count: premisesRequirements.length,
+            count: premisesProgress.total,
           })}
         </AppText>
       </View>

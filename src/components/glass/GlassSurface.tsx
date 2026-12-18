@@ -55,7 +55,8 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const systemReduceTransparency = useReduceTransparency();
   const useFallback =
-    reduceTransparencyFallback ?? (systemReduceTransparency || !blurEnabled);
+    reduceTransparencyFallback ??
+    (systemReduceTransparency || !blurEnabled || (Platform.OS === 'android' && !blurTarget));
 
   const clampedIntensity = Math.max(
     GlassTokens.minIntensity,
@@ -144,24 +145,25 @@ export function GlassSurface({
 
 const styles = StyleSheet.create({
   outerShadow: {
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    backgroundColor: '#FFFFFF',
   },
   shadowSoft: {
     ...Platform.select({
       ios: {
         shadowColor: '#10271F',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
       },
       android: {
-        elevation: 2,
+        elevation: 1,
+        shadowColor: 'rgba(20, 35, 30, 0.14)',
       },
       default: {
         shadowColor: '#10271F',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
       },
     }),
   },
@@ -169,18 +171,19 @@ const styles = StyleSheet.create({
     ...Platform.select({
       ios: {
         shadowColor: '#10271F',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.07,
-        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 14,
       },
       android: {
-        elevation: 4,
+        elevation: 2,
+        shadowColor: 'rgba(20, 35, 30, 0.16)',
       },
       default: {
         shadowColor: '#10271F',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.07,
-        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 14,
       },
     }),
   },

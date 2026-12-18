@@ -46,6 +46,9 @@ function collectOrderedSqlFiles() {
   files.push(resolve('supabase/b105/01_exam_evaluation.sql'));
   files.push(resolve('supabase/b111/01_exam_integrity_events.sql'));
   files.push(resolve('supabase/b112/01_exam_face_integrity_events.sql'));
+  files.push(resolve('supabase/b12/01_rating_engine.sql'));
+  files.push(resolve('supabase/b13/01_certificate_system.sql'));
+  files.push(resolve('supabase/b143/01_premises_mandatory_five.sql'));
   return files;
 }
 
@@ -56,6 +59,9 @@ const verifyFiles = [
   resolve('supabase/b105/02_verify_exam_evaluation.sql'),
   resolve('supabase/b111/02_verify_exam_integrity.sql'),
   resolve('supabase/b112/02_verify_exam_face_integrity.sql'),
+  resolve('supabase/b12/02_verify_rating_engine.sql'),
+  resolve('supabase/b13/02_verify_certificate_system.sql'),
+  resolve('supabase/b143/02_verify_premises_mandatory_five.sql'),
 ];
 
 const migrationFiles = collectOrderedSqlFiles();

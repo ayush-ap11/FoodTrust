@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import {
+  Award,
   FileText,
   Image as ImageIcon,
   MoreVertical,
@@ -72,6 +73,30 @@ export default function DocumentsTabScreen() {
               />
             </Pressable>
           </View>
+
+          {/* FoodTrust Digital Certificate Entry */}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              router.push({
+                pathname: '/(assessment)/certificate' as never,
+                params: { returnTo: 'documents' },
+              })
+            }
+            style={({ pressed }) => [styles.docCard, pressed && styles.pressed]}
+          >
+            <View style={styles.docIconBox}>
+              <Award size={20} color="#BD9648" strokeWidth={2.1} />
+            </View>
+            <View style={styles.docInfo}>
+              <AppText variant="bodyMedium" color={BrandPalette.primaryText}>
+                {t.certificateScreen.title}
+              </AppText>
+              <AppText variant="caption" color={Colors.textSecondary}>
+                {t.certificateScreen.ctaViewCertificate}
+              </AppText>
+            </View>
+          </Pressable>
 
           {/* Registration Declaration Wallet Summary */}
           <GlassPanel borderRadius={24} padding={18} shadowStrength="soft">
@@ -266,7 +291,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(20, 35, 30, 0.04)',
+    backgroundColor: Colors.white,
   },
   walletTop: {
     flexDirection: 'row',
@@ -366,7 +391,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 999,
-    backgroundColor: 'rgba(20, 35, 30, 0.06)',
+    backgroundColor: Colors.white,
     alignItems: 'center',
     justifyContent: 'center',
   },

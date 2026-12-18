@@ -31,7 +31,6 @@ export default function PhotoReviewScreen() {
   const {
     t,
     premisesPhotos,
-    premisesRequirements,
     premisesProgress,
     updatePremisesAssessment,
     refreshPremisesPhotos,
@@ -128,7 +127,7 @@ export default function PhotoReviewScreen() {
             {t.premises.review.applicableCount}
           </AppText>
           <AppText variant="title" color={Colors.textPrimary}>
-            {premisesRequirements.length}
+            {premisesProgress.total}
           </AppText>
         </View>
         <View style={styles.statTile}>
@@ -327,7 +326,7 @@ const styles = StyleSheet.create({
   statTile: {
     flex: 1,
     borderRadius: Radii.md,
-    backgroundColor: Colors.surfaceSubtle,
+    backgroundColor: Colors.white,
     padding: Spacing.sm,
     gap: 2,
   },
@@ -357,7 +356,7 @@ const styles = StyleSheet.create({
   thumbImg: {
     width: '100%',
     height: 124,
-    backgroundColor: Colors.surfaceSubtle,
+    backgroundColor: Colors.white,
   },
   thumbMeta: {
     padding: Spacing.xs + 2,

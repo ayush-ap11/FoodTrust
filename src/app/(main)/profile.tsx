@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Camera, ChevronRight, FileBadge, LogOut, Pencil, Trash2 } from 'lucide-react-native';
+import { Award, Camera, ChevronRight, FileBadge, LogOut, Pencil, Trash2 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DocumentStatusBadge } from '@/components/documents/DocumentStatusBadge';
@@ -163,6 +163,30 @@ export default function SavedProfileScreen() {
           <DocumentStatusBadge
             status={registration?.verificationStatus ?? 'NOT_PROVIDED'}
           />
+        </View>
+        <ChevronRight size={20} color={Colors.textSecondary} strokeWidth={2} />
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() =>
+          router.push({
+            pathname: '/(assessment)/certificate' as never,
+            params: { returnTo: 'profile' },
+          })
+        }
+        style={({ pressed }) => [styles.regEntryCard, pressed && styles.pressed]}
+      >
+        <View style={styles.regIconBox}>
+          <Award size={20} color="#BD9648" strokeWidth={2.2} />
+        </View>
+        <View style={styles.regTextWrap}>
+          <AppText variant="bodyMedium" color={Colors.textPrimary}>
+            {t.certificateScreen.title}
+          </AppText>
+          <AppText variant="caption" color={Colors.textSecondary}>
+            {t.certificateScreen.ctaViewCertificate}
+          </AppText>
         </View>
         <ChevronRight size={20} color={Colors.textSecondary} strokeWidth={2} />
       </Pressable>

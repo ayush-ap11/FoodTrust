@@ -1,5 +1,6 @@
 import { router, useIsFocused } from 'expo-router';
 import {
+  Award,
   Camera,
   ChevronRight,
   ClipboardCheck,
@@ -26,9 +27,13 @@ import { AccountAvatarButton } from '@/components/navigation/AccountAvatarButton
 import { AccountMenuSheet } from '@/components/navigation/AccountMenuSheet';
 import { LanguagePickerModal } from '@/components/navigation/LanguagePickerModal';
 import { LanguageSwitcher } from '@/components/navigation/LanguageSwitcher';
+import { StarRatingRow } from '@/components/rating/StarRatingRow';
 import { AppText } from '@/components/ui/AppText';
 import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog';
 import { BrandPalette, Colors, DimensionsToken, FontFamily, Motion, Spacing } from '@/constants/tokens';
+import { computeIndicativeProgressStars } from '@/features/rating/ratingEngine';
+import { loadLatestRatingSnapshot } from '@/features/rating/ratingRepository';
+import type { FoodTrustRatingSnapshot } from '@/features/rating/ratingTypes';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { formatMessage } from '@/i18n';
@@ -62,11 +67,20 @@ export default function DashboardHomeScreen() {
   const [langModalOpen, setLangModalOpen] = useState(false);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const [latestExamResult, setLatestExamResult] = useState<ExamEvaluationResult | null>(null);
+  const [latestRating, setLatestRating] = useState<FoodTrustRatingSnapshot | null>(null);
 
   useEffect(() => {
     if (!isFocused) return;
     let active = true;
     const ownerKey = savedProfile?.id ?? 'local_owner';
+    const businessId = savedProfile?.business?.businessName
+      ? `biz_${ownerKey}`
+      : 'local_business';
+
+    void loadLatestRatingSnapshot(ownerKey, businessId).then((snap) => {
+      if (active) setLatestRating(snap);
+    });
+
     void loadLatestRealExamResult(ownerKey).then(async (realRes) => {
       if (realRes) {
         if (active) setLatestExamResult(realRes);
@@ -82,7 +96,7 @@ export default function DashboardHomeScreen() {
     return () => {
       active = false;
     };
-  }, [isFocused, savedProfile?.id]);
+  }, [isFocused, savedProfile?.business?.businessName, savedProfile?.id]);
 
   const barRatio = useSharedValue(dashboardProgress.overallPercent / 100);
 
@@ -304,6 +318,96 @@ export default function DashboardHomeScreen() {
             })}
           </View>
 
+          {/* Combined Food Knowledge & Trust Rating + Certificate Shortcut */}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              router.push({
+                pathname: '/(assessment)/rating' as never,
+                params: { returnTo: 'home' },
+              })
+            }
+            style={({ pressed }) => [styles.activityRow, pressed && styles.pressed]}
+          >
+            <View style={styles.quickIconBox}>
+              <Award size={18} color={BrandPalette.emerald} strokeWidth={2.1} />
+            </View>
+            <View style={styles.flex1}>
+              <AppText variant="bodyMedium" color={BrandPalette.primaryText}>
+                {t.foodTrustRating.title}
+              </AppText>
+              {latestRating ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                  <StarRatingRow
+                    stars={
+                      latestRating.eligibilityStatus === 'QUALIFIED' &&
+                      !latestRating.isOfflineProvisional &&
+                      !latestRating.isDemoFixture
+                        ? latestRating.starRating
+                        : computeIndicativeProgressStars(latestRating.overallScore)
+                    }
+                    size={22}
+                    gap={3}
+                    animate={false}
+                    accessibilityLabel={formatMessage(t.foodTrustRating.starsA11y, {
+                      stars:
+                        latestRating.eligibilityStatus === 'QUALIFIED' &&
+                        !latestRating.isOfflineProvisional &&
+                        !latestRating.isDemoFixture
+                          ? latestRating.starRating
+                          : computeIndicativeProgressStars(latestRating.overallScore),
+                    })}
+                  />
+                  <AppText variant="caption" color={Colors.textSecondary}>
+                    {latestRating.overallScore.toFixed(2)}/100
+                  </AppText>
+                </View>
+              ) : (
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {t.foodTrustRating.statuses.INCOMPLETE}
+                </AppText>
+              )}
+            </View>
+            <AppText variant="caption" color={BrandPalette.emerald} style={styles.seeAllText}>
+              {t.foodTrustRating.viewRatingCta}
+            </AppText>
+            <ChevronRight size={18} color={Colors.textSecondary} />
+          </Pressable>
+
+          {(latestRating?.certificateReady || __DEV__) ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/(assessment)/certificate' as never,
+                  params: {
+                    returnTo: 'home',
+                    demo: latestRating?.certificateReady ? '0' : '1',
+                  },
+                })
+              }
+              style={({ pressed }) => [styles.activityRow, pressed && styles.pressed]}
+            >
+              <View style={styles.quickIconBox}>
+                <Award size={18} color="#BD9648" strokeWidth={2.1} />
+              </View>
+              <View style={styles.flex1}>
+                <AppText variant="bodyMedium" color={BrandPalette.primaryText}>
+                  {t.certificateScreen.title}
+                </AppText>
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {latestRating?.certificateReady
+                    ? t.certificateScreen.statuses.ISSUED
+                    : t.certificateScreen.statuses.DEMO}
+                </AppText>
+              </View>
+              <AppText variant="caption" color={BrandPalette.emerald} style={styles.seeAllText}>
+                {t.certificateScreen.ctaViewCertificate}
+              </AppText>
+              <ChevronRight size={18} color={Colors.textSecondary} />
+            </Pressable>
+          ) : null}
+
           {/* Latest Examination Result (if available) */}
           {latestExamResult ? (
             <Pressable
@@ -487,7 +591,7 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 12,
     borderRadius: 20,
-    backgroundColor: 'rgba(248, 250, 249, 0.9)',
+    backgroundColor: Colors.white,
     borderWidth: 1,
     borderColor: 'rgba(20, 35, 30, 0.06)',
   },
@@ -544,7 +648,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     height: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(20, 35, 30, 0.07)',
+    backgroundColor: Colors.white,
     overflow: 'hidden',
     marginTop: 14,
   },

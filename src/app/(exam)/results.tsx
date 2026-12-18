@@ -414,6 +414,19 @@ export default function ExamResultsScreen() {
         </ScrollView>
 
         <View style={styles.bottomBar}>
+          <PremiumActionButton
+            label={t.foodTrustRating.viewRatingCta}
+            onPress={() =>
+              router.replace({
+                pathname: '/(assessment)/rating' as never,
+                params: {
+                  returnTo: returnOrigin,
+                  demo: result.isPracticeOnly ? '1' : '0',
+                },
+              })
+            }
+          />
+          <View style={styles.bottomSpacer} />
           {attemptCount < MAX_EXAM_ATTEMPTS_PER_USER ? (
             <>
               <PremiumActionButton

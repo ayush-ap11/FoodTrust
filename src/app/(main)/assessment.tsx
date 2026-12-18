@@ -16,6 +16,8 @@ import { GlassPanel } from '@/components/glass/GlassPanel';
 import { AssessmentJourneyIllustration } from '@/components/illustrations/dashboard/AssessmentJourneyIllustration';
 import { AppText } from '@/components/ui/AppText';
 import { BrandPalette, Colors, DimensionsToken, FontFamily, Spacing } from '@/constants/tokens';
+import { loadLatestRatingSnapshot } from '@/features/rating/ratingRepository';
+import type { FoodTrustRatingSnapshot } from '@/features/rating/ratingTypes';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
 import {
@@ -38,11 +40,18 @@ export default function AssessmentHubTabScreen() {
   } = useFoodTrust();
   const isFocused = useIsFocused();
   const [latestExamResult, setLatestExamResult] = useState<ExamEvaluationResult | null>(null);
+  const [latestRating, setLatestRating] = useState<FoodTrustRatingSnapshot | null>(null);
 
   useEffect(() => {
     if (!isFocused) return;
     let active = true;
     const ownerKey = savedProfile?.id ?? 'local_owner';
+    const businessId = savedProfile?.business?.businessName
+      ? `biz_${ownerKey}`
+      : 'local_business';
+    void loadLatestRatingSnapshot(ownerKey, businessId).then((snap) => {
+      if (active) setLatestRating(snap);
+    });
     void loadLatestRealExamResult(ownerKey).then(async (realRes) => {
       if (realRes) {
         if (active) setLatestExamResult(realRes);
@@ -58,7 +67,7 @@ export default function AssessmentHubTabScreen() {
     return () => {
       active = false;
     };
-  }, [isFocused, savedProfile?.id]);
+  }, [isFocused, savedProfile?.business?.businessName, savedProfile?.id]);
 
   const regRoute = registration?.completedAt
     ? '/(registration)/registration-summary'
@@ -183,11 +192,32 @@ export default function AssessmentHubTabScreen() {
       },
     },
     {
-      id: 'certificate',
-      title: t.assessment.dashboard.assessmentTab.recommendationsCardTitle,
-      statusText: t.examPlayer.submitted.practiceNote,
-      status: 'coming_soon',
+      id: 'rating',
+      title: t.foodTrustRating.title,
+      statusText: latestRating
+        ? `${latestRating.overallScore.toFixed(2)}/100 · ${t.foodTrustRating.statuses[latestRating.eligibilityStatus]}`
+        : t.foodTrustRating.viewRatingCta,
+      status: latestRating?.eligibilityStatus === 'QUALIFIED' ? 'completed' : 'available',
       icon: Award,
+      onPress: () =>
+        router.push({
+          pathname: '/(assessment)/rating' as never,
+          params: { returnTo: 'assessment' },
+        }),
+    },
+    {
+      id: 'certificate',
+      title: t.certificateScreen.title,
+      statusText: latestRating?.certificateReady
+        ? t.certificateScreen.ctaViewCertificate
+        : t.certificateScreen.ctaGenerateCertificate,
+      status: latestRating?.certificateReady ? 'completed' : 'available',
+      icon: Award,
+      onPress: () =>
+        router.push({
+          pathname: '/(assessment)/certificate' as never,
+          params: { returnTo: 'assessment' },
+        }),
     },
   ];
 
@@ -349,14 +379,14 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(217, 119, 6, 0.35)',
   },
   circleMuted: {
-    backgroundColor: Colors.disabledSurface,
+    backgroundColor: Colors.white,
     borderColor: 'rgba(20, 35, 30, 0.08)',
   },
   line: {
     flex: 1,
     width: 2,
     marginVertical: 4,
-    backgroundColor: 'rgba(20, 35, 30, 0.09)',
+    backgroundColor: Colors.white,
   },
   lineCompleted: {
     backgroundColor: BrandPalette.emerald,
@@ -370,7 +400,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 16,
-    backgroundColor: 'rgba(248, 250, 249, 0.9)',
+    backgroundColor: Colors.white,
     borderWidth: 1,
     borderColor: 'rgba(20, 35, 30, 0.05)',
   },

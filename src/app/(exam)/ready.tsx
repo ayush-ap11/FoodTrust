@@ -22,6 +22,7 @@ import { AppText } from '@/components/ui/AppText';
 import { DEFAULT_EXAM_CONFIGURATION } from '@/config/examConfig';
 import { BrandPalette, Colors, FontFamily, Spacing } from '@/constants/tokens';
 import { canStartExamFromReady } from '@/features/exam/examReadiness';
+import { PROTOTYPE_CONFIG } from '@/config/prototypeConfig';
 import { useFoodTrust } from '@/hooks/useFoodTrust';
 import { formatMessage } from '@/i18n';
 import {
@@ -123,7 +124,7 @@ export default function ExamReadyScreen() {
         }
       }
 
-      if (__DEV__) {
+      if (PROTOTYPE_CONFIG.prototypeMode || __DEV__) {
         router.replace({
           pathname: '/(exam)/player',
           params: {

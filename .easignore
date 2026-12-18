@@ -14,8 +14,8 @@ web-build/
 .env.db.*
 
 # Exclude SQL migrations, answer-key seeds, internal bank generators, and tests
-supabase/
-backend/
-scripts/
+/supabase/
+/backend/
+/scripts/
 src/__tests__/
 *.log

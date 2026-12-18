@@ -7,7 +7,7 @@ import type {
 export const EXAM_BANK_VERSION = '2026.1.0-b101';
 export const EXAM_CONFIG_VERSION = '1.0.0';
 export const EXAM_MARKING_CONFIG_VERSION = '1.0.0';
-export const MAX_EXAM_ATTEMPTS_PER_USER = 2;
+export const MAX_EXAM_ATTEMPTS_PER_USER = Number.POSITIVE_INFINITY;
 
 export const DEFAULT_EXAM_MARKING_CONFIGURATION: ExamMarkingConfiguration = {
   markingConfigVersion: EXAM_MARKING_CONFIG_VERSION,

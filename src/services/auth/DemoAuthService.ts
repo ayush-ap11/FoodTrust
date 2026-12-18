@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { PROTOTYPE_CONFIG } from '../../config/prototypeConfig';
 import { AUTH_SESSION_KEY } from '../../storage/keys';
 import type { AuthSession, SendOtpResult, VerifyOtpResult } from '../../types/auth';
 import { isValidIndianMobile, isValidOtpFormat } from '../../utils/validation';
@@ -18,7 +19,7 @@ export function isDemoAuthEnabled(): boolean {
       ? __DEV__
       : process.env.NODE_ENV !== 'production';
   const explicitDemoFlag = process.env.EXPO_PUBLIC_ENABLE_DEMO_AUTH === 'true';
-  return isDev || explicitDemoFlag;
+  return isDev || explicitDemoFlag || PROTOTYPE_CONFIG.prototypeMode;
 }
 
 export class DemoAuthService implements AuthService {

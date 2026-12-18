@@ -6,7 +6,7 @@ import type {
   RecommendationGroup,
 } from '../types/assessment';
 
-const RISK_OPTIONS_BY_QUESTION: Record<
+export const RISK_OPTIONS_BY_QUESTION: Record<
   string,
   { group: RecommendationGroup; badOptions: string[] }
 > = {
